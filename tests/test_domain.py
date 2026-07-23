@@ -44,6 +44,35 @@ class QuestionFactoryTests(unittest.TestCase):
             self.assertTrue(all(pitch_class_at(position) in NATURAL_PITCH_CLASSES for position in question.correct_positions))
             self.assertTrue(all(position.string == question.highlighted_string for position in question.correct_positions))
 
+    def test_open_string_and_twelfth_fret_are_both_valid_octave_answers(self) -> None:
+        for string in self.strings:
+            pitch_class = pitch_class_at(Position(string, 0))
+            question = self.factory.note_selection(
+                self.strings,
+                0,
+                12,
+                "flat",
+                "note",
+                target_pitch_class=pitch_class,
+                target_string=string,
+            )
+            self.assertIn(Position(string, 0), question.correct_positions)
+            self.assertIn(Position(string, 12), question.correct_positions)
+
+            chord_question = self.factory.chord_training(
+                [string],
+                0,
+                12,
+                pitch_class,
+                "大三和弦",
+                "locate",
+                "none",
+                "flat",
+                0,
+            )
+            self.assertIn(Position(string, 0), chord_question.correct_positions)
+            self.assertIn(Position(string, 12), chord_question.correct_positions)
+
     def test_degree_selection_stays_in_major_scale(self) -> None:
         tonic = 1  # Db/C#
         for _ in range(100):
@@ -169,6 +198,51 @@ class QuestionFactoryTests(unittest.TestCase):
                         self.assertEqual(pitches[: midpoint + 1], sorted(pitches[: midpoint + 1]))
                         self.assertEqual(pitches[midpoint:], sorted(pitches[midpoint:], reverse=True))
                         self.assertEqual(path[0], path[-1])
+
+    def test_sweep_paths_use_adjacent_strings_and_one_or_two_notes_per_string(self) -> None:
+        for root_pitch_class in range(12):
+            for quality_name, quality in CHORD_QUALITIES.items():
+                question = self.factory.arpeggio_path(
+                    self.strings,
+                    0,
+                    15,
+                    root_pitch_class,
+                    quality_name,
+                    "ascending",
+                    "flat",
+                    "sweep",
+                )
+                path = question.path_positions
+                pitches = [midi_at(position) for position in path]
+                self.assertEqual(pitches, sorted(pitches))
+                counts = {
+                    string: sum(position.string == string for position in path)
+                    for string in {position.string for position in path}
+                }
+                self.assertTrue(all(count in (1, 2) for count in counts.values()))
+                self.assertIn(2, counts.values())
+                used_strings = sorted(counts)
+                self.assertEqual(used_strings, list(range(used_strings[0], used_strings[-1] + 1)))
+                covered = {
+                    (pitch_class_at(position) - root_pitch_class) % 12
+                    for position in path
+                }
+                self.assertTrue(set(quality.intervals).issubset(covered))
+                self.assertEqual(question.metadata["path_style"], "sweep")
+
+        for direction in ("ascending", "descending", "round_trip"):
+            question = self.factory.arpeggio_path(
+                self.strings, 0, 15, 0, "大三和弦", direction, "flat", "sweep"
+            )
+            pitches = [midi_at(position) for position in question.path_positions]
+            if direction == "ascending":
+                self.assertEqual(pitches, sorted(pitches))
+            elif direction == "descending":
+                self.assertEqual(pitches, sorted(pitches, reverse=True))
+            else:
+                midpoint = len(pitches) // 2
+                self.assertEqual(pitches[: midpoint + 1], sorted(pitches[: midpoint + 1]))
+                self.assertEqual(pitches[midpoint:], sorted(pitches[midpoint:], reverse=True))
 
     def test_adaptive_target_filters_generate_requested_concepts(self) -> None:
         selection = self.factory.note_selection(self.strings, 0, 12, "flat", "note", 0, 0, 0)

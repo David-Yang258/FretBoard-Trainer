@@ -136,7 +136,7 @@ brown/orange monochrome theme. Color is never the sole status indicator.
 ## Delivery Checklist
 
 - [ ] Existing training callbacks and profile schema are unchanged.
-- [ ] All seven fretboard modes and three theory modes mount.
+- [ ] All seven fretboard modes and five theory modes mount.
 - [ ] Line-chart hover remains responsive across all 30 points.
 - [ ] No panel wall: rails/rules replace unnecessary bright outlines.
 - [ ] Vintage display type is used selectively; body copy remains readable.

@@ -49,6 +49,7 @@ from .theory import (
     TheoryQuestionFactory,
     chord_tones,
     chromatic_interval,
+    parse_staff_note,
     parse_spelled_note,
     scale_tones,
 )
@@ -175,7 +176,32 @@ MODE_DETAILS = {
     "arpeggio": ("琶音路径", "从给定起点按音高顺序走完整和弦路径，并记录逐音停顿。", "起点 → 路径"),
     "adaptive": ("自适应复习", "根据历史失误、重复错误和反应时间，动态安排薄弱目标。", "数据 → 复习"),
 }
-THEORY_MODE_NAMES = ["理论·音程", "理论·和弦", "理论·音阶"]
+THEORY_MODE_NAMES = ["理论·音程", "理论·和弦", "理论·音阶", "理论·调内和弦", "理论·五线谱"]
+THEORY_TOPIC_LABELS = {
+    "interval": "音程拼写识别",
+    "chord": "和弦构成音",
+    "scale": "音阶构成",
+    "harmony": "调内和弦功能",
+    "staff": "吉他五线谱",
+}
+THEORY_TOPIC_MODES = {
+    "interval": "理论·音程",
+    "chord": "理论·和弦",
+    "scale": "理论·音阶",
+    "harmony": "理论·调内和弦",
+    "staff": "理论·五线谱",
+}
+
+
+def _theory_session_label(topic: str, difficulty: int, options: dict[str, object] | None = None) -> str:
+    settings = options or {}
+    if topic == "harmony":
+        root = str(settings.get("root") or "随机主音")
+        scale = str(settings.get("scale_name", "自然大调"))
+        size = "七和弦" if settings.get("chord_size") == "seventh" else "三和弦"
+        direction = "和弦 → 功能级" if settings.get("direction") == "chord_to_degree" else "功能级 → 和弦"
+        return f"{root} · {scale} · {size} · {direction}"
+    return THEORY_DIFFICULTIES[topic][difficulty]
 
 try:
     import winsound
@@ -815,6 +841,13 @@ def _fretboard_vertical_geometry(canvas_height: int, reference_height: int | Non
     return offset + 44.0, max(drawing_height - 82.0, 1.0)
 
 
+def _fret_from_boundaries(boundaries: list[float], x: float, fret_start: int) -> int:
+    """Map every visible cell, including open string and octave, to its fret."""
+    column = bisect_right(boundaries, x) - 1
+    column = min(max(column, 0), len(boundaries) - 2)
+    return fret_start + column
+
+
 class FretboardCanvas(tk.Canvas):
     """Width-responsive fretboard with optional fixed vertical playing scale."""
 
@@ -1046,10 +1079,8 @@ class FretboardCanvas(tk.Canvas):
         left, top, board_width, board_height = self._geometry
         if not (left <= event.x <= left + board_width and top - 18 <= event.y <= top + board_height + 18):
             return
-        column = bisect_right(self._x_boundaries, event.x) - 1
-        column = min(max(column, 0), len(self._x_boundaries) - 2)
         string = min(range(6), key=lambda index: abs(self._string_y(index, event.x) - event.y))
-        position = Position(string, self.fret_start + column)
+        position = Position(string, _fret_from_boundaries(self._x_boundaries, event.x, self.fret_start))
         self.keyboard_position = position
         self.click_handler(position)
 
@@ -1336,6 +1367,79 @@ class CircleOfFifthsCanvas(tk.Canvas):
             self.create_text(outer_x, outer_y + 12, text=signature, fill=COLORS["muted"], font=(FONT, 6 if compact else 7))
             self.create_text(inner_x, inner_y, text=minor_label, fill=COLORS["blue"], font=(FONT, 7 if compact else 8, "bold"), justify="center")
         self.create_text(20, 18, text="顺时针升号增加 · 逆时针降号增加", anchor="nw", fill=COLORS["muted"], font=(FONT, 9))
+
+
+class StaffNotationCanvas(tk.Canvas):
+    """Compact treble-staff renderer for guitar reading drills."""
+
+    def __init__(self, parent: tk.Misc, **kwargs: object) -> None:
+        super().__init__(
+            parent,
+            bg=COLORS["panel_2"],
+            highlightbackground=COLORS["line_bright"],
+            highlightthickness=1,
+            bd=0,
+            **kwargs,
+        )
+        self.note = "C4"
+        self.bind("<Configure>", lambda _event: self.redraw())
+
+    def show_note(self, note: str) -> None:
+        parse_staff_note(note)
+        self.note = note
+        self.redraw()
+
+    def redraw(self) -> None:
+        self.delete("all")
+        width = _visible_canvas_extent(self.winfo_width(), 760)
+        height = _visible_canvas_extent(self.winfo_height(), 150)
+        left, right = 92.0, width - 34.0
+        gap = min(15.0, max(11.0, (height - 58.0) / 8.0))
+        center_y = height / 2 + 2
+        top = center_y - gap * 2
+        bottom = center_y + gap * 2
+        for index in range(5):
+            y = top + index * gap
+            self.create_line(left, y, right, y, fill=COLORS["paper"], width=1)
+        self.create_line(left, top, left, bottom, fill=COLORS["brass"], width=2)
+        self.create_text(
+            left + 27,
+            center_y + 1,
+            text="𝄞",
+            fill=COLORS["accent"],
+            font=("Segoe UI Symbol", max(34, int(gap * 3.7))),
+        )
+
+        letter, accidental, octave, _midi = parse_staff_note(self.note)
+        e4_index = 4 * 7 + 2
+        note_index = octave * 7 + LETTER_INDEX[letter]
+        staff_step = note_index - e4_index
+        note_y = bottom - staff_step * gap / 2
+        note_x = max(left + 126, width * 0.5)
+        for ledger_step in range(-2, staff_step - 1, -2):
+            ledger_y = bottom - ledger_step * gap / 2
+            self.create_line(note_x - 20, ledger_y, note_x + 20, ledger_y, fill=COLORS["paper"], width=1)
+        for ledger_step in range(10, staff_step + 1, 2):
+            ledger_y = bottom - ledger_step * gap / 2
+            self.create_line(note_x - 20, ledger_y, note_x + 20, ledger_y, fill=COLORS["paper"], width=1)
+        if accidental:
+            self.create_text(note_x - 24, note_y, text=accidental, fill=COLORS["blue"], font=(DISPLAY, 20, "bold"))
+        self.create_oval(note_x - 9, note_y - 6, note_x + 9, note_y + 6, fill=COLORS["text"], outline=COLORS["text"])
+        stem_up = staff_step < 4
+        stem_x = note_x + 8 if stem_up else note_x - 8
+        stem_end = note_y - gap * 3 if stem_up else note_y + gap * 3
+        self.create_line(stem_x, note_y, stem_x, stem_end, fill=COLORS["text"], width=2)
+        self.create_text(
+            right,
+            height - 12,
+            text="TREBLE STAFF  //  GUITAR SOUNDS 8VA BASSA",
+            anchor="e",
+            fill=COLORS["muted"],
+            font=(MONO, 8, "bold"),
+        )
+
+
+LETTER_INDEX = {letter: index for index, letter in enumerate(("C", "D", "E", "F", "G", "A", "B"))}
 
 
 class TrainerApplication:
@@ -1650,70 +1754,121 @@ class TrainerApplication:
     def show_theory(self) -> None:
         page = self._new_page()
         self._header(page, "理论训练")
-        body = tk.Frame(page, bg=COLORS["bg"], padx=34, pady=12)
+        viewport, _theory_scroll = self._scrollable_surface(page)
+        body = tk.Frame(viewport, bg=COLORS["bg"], padx=34, pady=12)
         body.pack(fill="both", expand=True)
         tk.Label(body, text="纸面知识也需要主动提取", bg=COLORS["bg"], fg=COLORS["text"], font=(DISPLAY, 22, "bold")).pack(anchor="w")
-        tk.Label(body, text="三类题库均使用拼写感知判定；错误后继续计时，并写入独立的理论训练统计。", bg=COLORS["bg"], fg=COLORS["muted"], font=(FONT, 10)).pack(anchor="w", pady=(4, 18))
+        tk.Label(body, text="五类题库共享拼写感知判定；错误后继续计时，并写入独立的理论训练统计。", bg=COLORS["bg"], fg=COLORS["muted"], font=(FONT, 10)).pack(anchor="w", pady=(4, 18))
         topics = [
             ("interval", "音程拼写识别", "例：#3 到 7、Gb 到 C 是什么音程？", "同时判断字母级数与半音距离，避免只按等音数半音。"),
             ("chord", "和弦构成音", "例：Fmaj7、Bm7b5 分别由哪些音组成？", "覆盖十二类三/七和弦与正确的升降号拼写。"),
             ("scale", "音阶构成", "例：B 自然大调、D Dorian 包含哪些音？", "覆盖大小调、旋律/和声小调和七种教会调式。"),
+            ("harmony", "调内和弦功能", "例：C 自然大调的 IV，或 G7 属于哪一级？", "用功能谱标记练习三和弦、七和弦的正向构成与反向归属。"),
+            ("staff", "吉他五线谱", "从谱面识别音名、八度与可演奏的指板位置。", "按线内音、加线、完整一把位和临时记号逐级扩展。"),
         ]
         cards = tk.Frame(body, bg=COLORS["bg"])
         cards.pack(fill="both", expand=True)
-        for column, (topic_key, title, example, description) in enumerate(topics):
+        for column in range(3):
             cards.grid_columnconfigure(column, weight=1, uniform="theory")
-            topic_color = MODULE_COLORS[column]
+        for index, (topic_key, title, example, description) in enumerate(topics):
+            row, column = divmod(index, 3)
+            cards.grid_rowconfigure(row, weight=1, uniform="theory_row")
+            topic_color = MODULE_COLORS[index % len(MODULE_COLORS)]
             card = panel(cards, 20, border_color=COLORS["line"])
-            card.grid(row=0, column=column, sticky="nsew", padx=(0 if column == 0 else 7, 0 if column == 2 else 7))
+            card.grid(row=row, column=column, sticky="nsew", padx=7, pady=7)
             tk.Frame(card, bg=topic_color, height=4).pack(fill="x", pady=(0, 10))
-            make_badge(card, f"THEORY 0{column + 1}", ("primary", "info", "warning")[column]).pack(anchor="w")
-            tk.Label(card, text=title, bg=COLORS["panel"], fg=COLORS["text"], font=(DISPLAY, 16, "bold")).pack(anchor="w", pady=(8, 12))
-            tk.Label(card, text=example, bg=COLORS["panel_2"], fg=COLORS["blue"], font=(FONT, 10, "bold"), padx=12, pady=12, wraplength=280, justify="left").pack(fill="x")
-            tk.Label(card, text=description, bg=COLORS["panel"], fg=COLORS["muted"], font=(FONT, 10), wraplength=280, justify="left").pack(anchor="w", pady=(15, 0))
+            make_badge(card, f"THEORY 0{index + 1}", ("primary", "info", "warning")[index % 3]).pack(anchor="w")
+            tk.Label(card, text=title, bg=COLORS["panel"], fg=COLORS["text"], font=(DISPLAY, 14, "bold")).pack(anchor="w", pady=(7, 9))
+            tk.Label(card, text=example, bg=COLORS["panel_2"], fg=COLORS["blue"], font=(FONT, 9, "bold"), padx=10, pady=9, wraplength=260, justify="left").pack(fill="x")
+            tk.Label(card, text=description, bg=COLORS["panel"], fg=COLORS["muted"], font=(FONT, 9), wraplength=260, justify="left").pack(anchor="w", pady=(10, 0))
             open_theory = lambda selected=topic_key: self.show_theory_setup(selected)
-            styled_button(card, "设置并开始", open_theory, primary=True).pack(side="bottom", anchor="e", pady=(18, 0))
+            styled_button(card, "设置并开始", open_theory, primary=True).pack(side="bottom", anchor="e", pady=(12, 0))
             bind_clickable_card(card, open_theory)
 
     def show_theory_setup(self, topic: str) -> None:
-        labels = {"interval": "音程拼写识别", "chord": "和弦构成音", "scale": "音阶构成"}
+        labels = {
+            "interval": "音程拼写识别",
+            "chord": "和弦构成音",
+            "scale": "音阶构成",
+            "harmony": "调内和弦功能",
+            "staff": "吉他五线谱",
+        }
         if topic not in labels:
             raise ValueError("unknown theory topic")
         page = self._new_page()
         self._header(page, f"理论设置 · {labels[topic]}")
-        body = tk.Frame(page, bg=COLORS["bg"], padx=80, pady=24)
+        viewport, _theory_setup_scroll = self._scrollable_surface(page)
+        body = tk.Frame(viewport, bg=COLORS["bg"], padx=80, pady=24)
         body.pack(fill="both", expand=True)
         card = panel(body, 24, border_color=COLORS["line"])
         card.pack(fill="x")
+        card.grid_columnconfigure(1, weight=1)
         SunsetRule(card, height=3).grid(row=0, column=0, columnspan=3, sticky="ew", pady=(0, 9))
         tk.Label(card, text="THEORY SESSION CONFIG", bg=COLORS["panel"], fg=COLORS["blue"], font=(MONO, 9, "bold")).grid(row=1, column=0, columnspan=3, sticky="w", pady=(0, 7))
+        row_index = 2
+
+        def form_row(label: str, widget: tk.Widget, note: str = "") -> None:
+            nonlocal row_index
+            tk.Label(card, text=label, bg=COLORS["panel"], fg=COLORS["text"], font=(FONT, 11, "bold")).grid(row=row_index, column=0, sticky="w", padx=(0, 30), pady=12)
+            widget.grid(row=row_index, column=1, columnspan=2, sticky="w", pady=8)
+            if note:
+                tk.Label(card, text=note, bg=COLORS["panel"], fg=COLORS["muted"], font=(FONT, 9), wraplength=560, justify="left").grid(row=row_index + 1, column=1, columnspan=2, sticky="w", pady=(0, 5))
+                row_index += 2
+            else:
+                row_index += 1
+
         levels = THEORY_DIFFICULTIES[topic]
         difficulty_value = tk.StringVar(value=levels[1])
         count_value = tk.StringVar(value="10")
-        tk.Label(card, text="累计难度", bg=COLORS["panel"], fg=COLORS["text"], font=(FONT, 11, "bold")).grid(row=2, column=0, sticky="w", padx=(0, 30), pady=12)
-        make_option(card, difficulty_value, list(levels.values()), width=28).grid(row=2, column=1, sticky="w", pady=8)
-        tk.Label(card, text="高等级包含之前等级的内容", bg=COLORS["panel"], fg=COLORS["muted"], font=(FONT, 9)).grid(row=2, column=2, sticky="w", padx=16)
-        tk.Label(card, text="训练题数", bg=COLORS["panel"], fg=COLORS["text"], font=(FONT, 11, "bold")).grid(row=3, column=0, sticky="w", padx=(0, 30), pady=12)
-        make_option(card, count_value, ["5", "10", "20", "30"], width=10).grid(row=3, column=1, sticky="w", pady=8)
+        harmony_scale = tk.StringVar(value="自然大调")
+        harmony_root = tk.StringVar(value="C")
+        harmony_size = tk.StringVar(value="三和弦")
+        harmony_direction = tk.StringVar(value="功能级 → 和弦")
+        if topic == "harmony":
+            form_row("音阶", make_option(card, harmony_scale, list(THEORY_SCALES), width=24), "使用七声音阶逐级三度叠置")
+            form_row("训练主音", make_option(card, harmony_root, ["随机主音"] + list(ROOT_SPELLINGS), width=16), "固定一个主音建立调性感，或随机覆盖全部常用调号")
+            form_row("和弦规模", make_option(card, harmony_size, ["三和弦", "七和弦"], width=14))
+            form_row("训练方向", make_option(card, harmony_direction, ["功能级 → 和弦", "和弦 → 功能级"], width=18), "功能级使用 I、ii、V7、viiø7 等标记")
+        else:
+            form_row("累计难度", make_option(card, difficulty_value, list(levels.values()), width=30), "高等级包含之前等级的内容")
+        form_row("训练题数", make_option(card, count_value, ["5", "10", "20", "30"], width=10))
 
         guide = tk.Frame(body, bg=COLORS["panel_2"], padx=20, pady=16, highlightbackground=COLORS["line_bright"], highlightthickness=1)
         guide.pack(fill="x", pady=14)
-        tk.Label(guide, text="学习顺序", bg=COLORS["panel_2"], fg=COLORS["accent"], font=(FONT, 10, "bold")).pack(anchor="w")
-        for level, description in levels.items():
-            tk.Label(guide, text=f"{level}. {description.split('·', 1)[-1].strip()}", bg=COLORS["panel_2"], fg=COLORS["text"], font=(FONT, 9), justify="left").pack(anchor="w", pady=2)
+        if topic == "harmony":
+            tk.Label(guide, text="训练结构", bg=COLORS["panel_2"], fg=COLORS["accent"], font=(FONT, 10, "bold")).pack(anchor="w")
+            tk.Label(guide, text="正向：看到功能级选择调内和弦；反向：看到和弦选择功能级。升降号按音阶拼写保留。", bg=COLORS["panel_2"], fg=COLORS["text"], font=(FONT, 9), justify="left").pack(anchor="w", pady=2)
+        else:
+            tk.Label(guide, text="学习顺序", bg=COLORS["panel_2"], fg=COLORS["accent"], font=(FONT, 10, "bold")).pack(anchor="w")
+            for level, description in levels.items():
+                tk.Label(guide, text=f"{level}. {description.split('·', 1)[-1].strip()}", bg=COLORS["panel_2"], fg=COLORS["text"], font=(FONT, 9), justify="left").pack(anchor="w", pady=2)
 
         actions = tk.Frame(body, bg=COLORS["bg"])
         actions.pack(fill="x", pady=8)
         styled_button(actions, "返回理论首页", self.show_theory).pack(side="right", padx=6)
 
         def begin() -> None:
-            difficulty = next(level for level, label in levels.items() if label == difficulty_value.get())
-            self.show_theory_training(topic, difficulty, int(count_value.get()))
+            difficulty = 1 if topic == "harmony" else next(level for level, label in levels.items() if label == difficulty_value.get())
+            session_options: dict[str, object] = {}
+            if topic == "harmony":
+                session_options = {
+                    "scale_name": harmony_scale.get(),
+                    "root": None if harmony_root.get() == "随机主音" else harmony_root.get(),
+                    "chord_size": "seventh" if harmony_size.get() == "七和弦" else "triad",
+                    "direction": "chord_to_degree" if harmony_direction.get().startswith("和弦") else "degree_to_chord",
+                }
+            self.show_theory_training(topic, difficulty, int(count_value.get()), session_options)
 
         styled_button(actions, "开始训练", begin, primary=True).pack(side="right", padx=6)
 
-    def show_theory_training(self, topic: str, difficulty: int = 1, question_count: int = 10) -> None:
-        TheoryTrainingView(self, topic, difficulty, question_count).mount()
+    def show_theory_training(
+        self,
+        topic: str,
+        difficulty: int = 1,
+        question_count: int = 10,
+        session_options: dict[str, object] | None = None,
+    ) -> None:
+        TheoryTrainingView(self, topic, difficulty, question_count, session_options).mount()
 
     def show_manual(self) -> None:
         page = self._new_page()
@@ -2225,6 +2380,7 @@ class TrainerApplication:
         chord_root = tk.StringVar(value="C")
         chord_hint = tk.StringVar(value="不显示按法")
         arpeggio_root = tk.StringVar(value="C")
+        arpeggio_style = tk.StringVar(value="CAGED 指型")
         arpeggio_direction = tk.StringVar(value="上行")
         adaptive_scope = tk.StringVar(value="全部指板训练")
 
@@ -2245,6 +2401,7 @@ class TrainerApplication:
         elif mode == "arpeggio":
             accidental.set("十二音 · 降号")
             form_row("和弦根音", make_option(card, arpeggio_root, list(TONIC_LABELS)), "琶音类型进入训练后可随时切换")
+            form_row("路径类型", make_option(card, arpeggio_style, ["CAGED 指型", "扫拨路径"]), "扫拨路径跨连续琴弦，每根弦安排 1–2 个音")
             form_row("路径方向", make_option(card, arpeggio_direction, ["上行", "下行", "往返"]), "起点会直接给出，之后按音高顺序逐音点击")
             form_row("临时记号", make_option(card, accidental, ["十二音 · 降号", "十二音 · 升号"]), "只影响根音与和弦标记")
         elif mode == "adaptive":
@@ -2291,7 +2448,7 @@ class TrainerApplication:
             "interval": "A、B 音高差不超过八度，且弦距 ≤ 2、品差 ≤ 5，音程忽略方向。",
             "scale": "根音与音级采用局部位置对：弦距不超过 2、品位差不超过 5。",
             "chord": "设置页只固定根音；和弦类型进入训练后选择，参考圆点不泄露答案。",
-            "arpeggio": "S 是已给出的起点；每题必须按顺序走完整条路径，答错不会重置当前进度。",
+            "arpeggio": "CAGED 路径保持完整指型；扫拨路径按真实音高跨连续琴弦运动，答错不会重置进度。",
             "adaptive": "系统约 88% 选择历史薄弱目标，保留少量探索题，避免只练已经出现过的内容。",
         }
         tip_frame = tk.Frame(card, bg=COLORS["header"], padx=14, pady=10, highlightbackground=COLORS["line_bright"], highlightthickness=1)
@@ -2358,6 +2515,7 @@ class TrainerApplication:
                     "显示参考按法": "shape",
                 }[chord_hint.get()],
                 "arpeggio_root": TONIC_LABELS[arpeggio_root.get()],
+                "arpeggio_style": "sweep" if arpeggio_style.get() == "扫拨路径" else "caged",
                 "arpeggio_direction": {
                     "上行": "ascending",
                     "下行": "descending",
@@ -2531,8 +2689,8 @@ class TrainerApplication:
         topic: str,
         difficulty: int,
         question_count: int,
+        session_options: dict[str, object] | None = None,
     ) -> None:
-        labels = {"interval": "音程拼写识别", "chord": "和弦构成音", "scale": "音阶构成"}
         page = self._new_page()
         self._header(page, "理论训练完成", show_navigation=False)
         center = panel(page, 30, border_color=COLORS["blue"])
@@ -2543,8 +2701,8 @@ class TrainerApplication:
         title_block = tk.Frame(hero, bg=COLORS["panel"])
         title_block.pack(side="left")
         make_badge(title_block, "THEORY COMPLETE  //  DATA SAVED", "info").pack(anchor="w")
-        tk.Label(title_block, text=labels[topic], bg=COLORS["panel"], fg=COLORS["text"], font=(DISPLAY, 26, "bold")).pack(anchor="w", pady=(10, 3))
-        tk.Label(title_block, text=THEORY_DIFFICULTIES[topic][difficulty], bg=COLORS["panel"], fg=COLORS["muted"], font=(FONT, 10)).pack(anchor="w")
+        tk.Label(title_block, text=THEORY_TOPIC_LABELS[topic], bg=COLORS["panel"], fg=COLORS["text"], font=(DISPLAY, 26, "bold")).pack(anchor="w", pady=(10, 3))
+        tk.Label(title_block, text=_theory_session_label(topic, difficulty, session_options), bg=COLORS["panel"], fg=COLORS["muted"], font=(FONT, 10)).pack(anchor="w")
         tk.Label(hero, text="✓", bg=COLORS["panel"], fg=COLORS["blue"], font=(MONO, 32, "bold")).pack(side="right", padx=12)
         values = [
             ("完成题数", str(result["completed"])),
@@ -2555,21 +2713,29 @@ class TrainerApplication:
         make_metric_grid(center, values).pack(fill="x", pady=(20, 0))
         actions = tk.Frame(center, bg=COLORS["panel"])
         actions.pack(fill="x", pady=(24, 0))
-        styled_button(actions, "查看训练数据", lambda: self.show_stats(f"理论·{ {'interval': '音程', 'chord': '和弦', 'scale': '音阶'}[topic] }")).pack(side="left")
+        styled_button(actions, "查看训练数据", lambda: self.show_stats(THEORY_TOPIC_MODES[topic])).pack(side="left")
         styled_button(actions, "理论首页", self.show_theory).pack(side="right", padx=(8, 0))
-        styled_button(actions, "按原设置再练", lambda: self.show_theory_training(topic, difficulty, question_count), primary=True).pack(side="right")
+        styled_button(actions, "按原设置再练", lambda: self.show_theory_training(topic, difficulty, question_count, session_options), primary=True).pack(side="right")
 
 
 class TheoryTrainingView:
-    TOPIC_LABELS = {"interval": "音程拼写识别", "chord": "和弦构成音", "scale": "音阶构成"}
+    TOPIC_LABELS = THEORY_TOPIC_LABELS
 
-    def __init__(self, app: TrainerApplication, topic: str, difficulty: int = 1, question_count: int = 10) -> None:
+    def __init__(
+        self,
+        app: TrainerApplication,
+        topic: str,
+        difficulty: int = 1,
+        question_count: int = 10,
+        session_options: dict[str, object] | None = None,
+    ) -> None:
         if topic not in self.TOPIC_LABELS:
             raise ValueError("unknown theory topic")
         self.app = app
         self.topic = topic
         self.difficulty = min(max(difficulty, 1), max(THEORY_DIFFICULTIES[topic]))
         self.question_count = min(max(question_count, 1), 100)
+        self.session_options = dict(session_options or {})
         self.factory = TheoryQuestionFactory()
         self.question: TheoryQuestion | None = None
         self.page: tk.Frame | None = None
@@ -2577,6 +2743,7 @@ class TheoryTrainingView:
         self.status_label: tk.Label | None = None
         self.progress_label: tk.Label | None = None
         self.options_frame: tk.Frame | None = None
+        self.notation_canvas: StaffNotationCanvas | None = None
         self.question_started = 0.0
         self.session_id = uuid.uuid4().hex
         self.completed = 0
@@ -2600,7 +2767,7 @@ class TheoryTrainingView:
         title_stack = tk.Frame(left, bg=COLORS["header"])
         title_stack.pack(side="left")
         tk.Label(title_stack, text=self.TOPIC_LABELS[self.topic], bg=COLORS["header"], fg=COLORS["text"], font=(DISPLAY, 16, "bold")).pack(anchor="w")
-        self.progress_label = tk.Label(title_stack, text=f"00 / {self.question_count:02d}  //  {THEORY_DIFFICULTIES[self.topic][self.difficulty]}", bg=COLORS["header"], fg=COLORS["muted"], font=(MONO, 8))
+        self.progress_label = tk.Label(title_stack, text=f"00 / {self.question_count:02d}  //  {_theory_session_label(self.topic, self.difficulty, self.session_options)}", bg=COLORS["header"], fg=COLORS["muted"], font=(MONO, 8))
         self.progress_label.pack(anchor="w")
         styled_button(header, "结束训练", self.request_finish, compact=True, danger=True).pack(side="right")
         SunsetRule(header, height=3).pack(side="bottom", fill="x", pady=(6, 0))
@@ -2612,6 +2779,9 @@ class TheoryTrainingView:
         make_badge(question_card, "ACTIVE RECALL  //  SELECT ONE", "info").pack()
         self.prompt_label = tk.Label(question_card, text="", bg=COLORS["panel"], fg=COLORS["text"], font=(DISPLAY, 20, "bold"), wraplength=920, justify="center")
         self.prompt_label.pack(pady=(14, 15))
+        if self.topic == "staff":
+            self.notation_canvas = StaffNotationCanvas(question_card, height=150)
+            self.notation_canvas.pack(fill="x", pady=(0, 12))
         self.status_label = tk.Label(question_card, text="", bg=COLORS["panel_2"], fg=COLORS["muted"], font=(MONO, 9, "bold"), wraplength=850, justify="center", padx=14, pady=8)
         self.status_label.pack(fill="x")
         self.options_frame = tk.Frame(body, bg=COLORS["bg"])
@@ -2623,7 +2793,17 @@ class TheoryTrainingView:
             return self.factory.interval_question(self.difficulty)
         if self.topic == "chord":
             return self.factory.chord_question(self.difficulty)
-        return self.factory.scale_question(self.difficulty)
+        if self.topic == "scale":
+            return self.factory.scale_question(self.difficulty)
+        if self.topic == "harmony":
+            root_value = self.session_options.get("root")
+            return self.factory.harmony_question(
+                str(self.session_options.get("scale_name", "自然大调")),
+                str(self.session_options.get("chord_size", "triad")),
+                str(self.session_options.get("direction", "degree_to_chord")),
+                str(root_value) if root_value else None,
+            )
+        return self.factory.staff_question(self.difficulty)
 
     def _next_question(self) -> None:
         if self.ended:
@@ -2637,19 +2817,23 @@ class TheoryTrainingView:
         self.locked = False
         assert self.prompt_label is not None and self.status_label is not None and self.options_frame is not None
         self.prompt_label.configure(text=self.question.prompt)
+        if self.notation_canvas is not None:
+            self.notation_canvas.show_note(str(self.question.metadata["staff_note"]))
         self.status_label.configure(text="READY  //  选择正确答案；答错后继续计时", fg=COLORS["muted"])
         if self.progress_label is not None:
-            self.progress_label.configure(text=f"{self.completed:02d} / {self.question_count:02d}  //  {THEORY_DIFFICULTIES[self.topic][self.difficulty]}")
+            self.progress_label.configure(text=f"{self.completed:02d} / {self.question_count:02d}  //  {_theory_session_label(self.topic, self.difficulty, self.session_options)}")
         for child in self.options_frame.winfo_children():
             child.destroy()
-        for column in range(2):
+        columns = 2 if len(self.question.options) <= 4 else 3
+        rows = (len(self.question.options) + columns - 1) // columns
+        for column in range(columns):
             self.options_frame.grid_columnconfigure(column, weight=1, uniform="theory_option")
-        for row in range(2):
+        for row in range(rows):
             self.options_frame.grid_rowconfigure(row, weight=1, uniform="theory_option")
         for index, option in enumerate(self.question.options):
             button = styled_button(self.options_frame, option, lambda selected=option: self._answer(selected))
-            button.configure(font=(FONT, 11, "bold"), wraplength=430, justify="center", padx=14, pady=16)
-            button.grid(row=index // 2, column=index % 2, sticky="nsew", padx=7, pady=7)
+            button.configure(font=(FONT, 10 if columns == 3 else 11, "bold"), wraplength=270 if columns == 3 else 430, justify="center", padx=10, pady=11 if columns == 3 else 13)
+            button.grid(row=index // columns, column=index % columns, sticky="nsew", padx=5, pady=5)
 
     def _answer(self, selected: str) -> None:
         if self.locked or self.question is None or self.status_label is None:
@@ -2670,7 +2854,7 @@ class TheoryTrainingView:
             {
                 "session_id": self.session_id,
                 "mode": self.question.topic,
-                "subtype": f"{self.TOPIC_LABELS[self.topic]} · L{self.difficulty}",
+                "subtype": f"{self.TOPIC_LABELS[self.topic]} · {_theory_session_label(self.topic, self.difficulty, self.session_options)}",
                 "prompt": self.question.prompt,
                 "answer_label": self.question.answer,
                 "target_label": self.question.target_label,
@@ -2678,14 +2862,19 @@ class TheoryTrainingView:
                 "first_try_correct": not self.current_wrong,
                 "wrong_count": len(self.current_wrong),
                 "wrong_answers": list(self.current_wrong),
-                "metadata": {"explanation": self.question.explanation, "difficulty": self.difficulty},
+                "metadata": {
+                    **self.question.metadata,
+                    "explanation": self.question.explanation,
+                    "difficulty": self.difficulty,
+                    "session_options": dict(self.session_options),
+                },
             },
         )
         self.status_label.configure(text=f"PASS  //  {elapsed_ms / 1000:.2f}s  //  {self.question.explanation}", fg=COLORS["good"])
         if self.progress_label is not None:
-            self.progress_label.configure(text=f"{self.completed:02d} / {self.question_count:02d}  //  {THEORY_DIFFICULTIES[self.topic][self.difficulty]}")
+            self.progress_label.configure(text=f"{self.completed:02d} / {self.question_count:02d}  //  {_theory_session_label(self.topic, self.difficulty, self.session_options)}")
         if self.page is not None and self.page.winfo_exists():
-            self.page.after(1050, self._next_question)
+            self.page.after(1550 if self.topic in ("harmony", "staff") else 1050, self._next_question)
 
     def request_finish(self) -> None:
         if messagebox.askyesno("提前结束", "结束当前理论训练吗？已完成题目会保留。", parent=self.app.root):
@@ -2701,7 +2890,7 @@ class TheoryTrainingView:
             "average_ms": sum(self.response_values) / len(self.response_values) if self.response_values else 0.0,
             "wrong_total": self.wrong_total,
         }
-        self.app.show_theory_result(result, self.topic, self.difficulty, self.question_count)
+        self.app.show_theory_result(result, self.topic, self.difficulty, self.question_count, self.session_options)
 
 
 class TrainingSessionView:
@@ -2855,6 +3044,7 @@ class TrainingSessionView:
                 str(self.config["chord_quality"]),
                 str(self.config["arpeggio_direction"]),
                 str(self.config["accidental_mode"]),
+                str(self.config.get("arpeggio_style", "caged")),
             )
         raise ValueError("unknown training mode")
 
@@ -2970,13 +3160,17 @@ class TrainingSessionView:
                 root_pitch_class = self.factory.rng.randrange(12)
             direction = str(metadata.get("direction", ""))
             if direction not in ("ascending", "descending", "round_trip"):
-                direction = {"下行": "descending", "往返": "round_trip"}.get(subtype, "ascending")
+                direction = "descending" if "下行" in subtype else "round_trip" if "往返" in subtype else "ascending"
+            path_style = str(metadata.get("path_style", "sweep" if "扫拨" in subtype else "caged"))
+            if path_style not in ("caged", "sweep"):
+                path_style = "caged"
             return self.factory.arpeggio_path(
                 *common,
                 root_pitch_class,
                 quality_name,
                 direction,
                 accidental_mode,
+                path_style,
             )
         raise ValueError("unsupported adaptive source")
 
@@ -2989,11 +3183,11 @@ class TrainingSessionView:
             focus_key = str(candidate.get("key", ""))
             reason = str(candidate.get("reason", "薄弱目标"))
             self.last_adaptive_key = focus_key
-            self.adaptive_context = f"FOCUS  {question.mode} · {question.target_label}  //  {reason}"
+            self.adaptive_context = f"ADAPTIVE FOCUS  //  {question.mode} · {question.subtype} · {reason}"
             strategy = "targeted"
         else:
             focus_key = ""
-            self.adaptive_context = f"EXPLORE  {question.mode}  //  保留新内容覆盖"
+            self.adaptive_context = f"ADAPTIVE EXPLORE  //  {question.mode} · {question.subtype} · 保留新内容覆盖"
             strategy = "exploration"
         return replace(
             question,
@@ -3067,6 +3261,7 @@ class TrainingSessionView:
                     quality_name,
                     str(self.config["arpeggio_direction"]),
                     str(self.config["accidental_mode"]),
+                    str(self.config.get("arpeggio_style", "caged")),
                 )
             else:
                 self.factory.chord_training(
@@ -3089,6 +3284,20 @@ class TrainingSessionView:
             return
         self._next_question()
 
+    def _question_context_text(self) -> str:
+        if self.question is None:
+            return ""
+        parts: list[str] = []
+        metadata = self.question.metadata
+        if self.question.mode in ("找位置", "认音") and metadata.get("representation") == "degree":
+            accidental_mode = str(metadata.get("accidental_mode", "flat"))
+            style = "flat" if accidental_mode == "flat" else "sharp"
+            tonic = self._optional_int(metadata, "tonic") or 0
+            parts.append(f"当前主音：1 = {note_name(tonic, style)}")
+        if self.config["mode"] == "adaptive" and self.adaptive_context:
+            parts.append(self.adaptive_context)
+        return "  //  ".join(parts)
+
     def _next_question(self) -> None:
         if self.ended or self._goal_reached():
             self.finish()
@@ -3109,13 +3318,7 @@ class TrainingSessionView:
         assert self.prompt_label is not None and self.context_label is not None and self.status_label is not None
         assert self.fretboard is not None and self.choice_frame is not None
         self.prompt_label.configure(text=self.question.prompt)
-        context_text = ""
-        if self.config["mode"] == "adaptive":
-            context_text = self.adaptive_context
-        elif self.config["mode"] in ("note_selection", "note_identification") and self.config["representation"] == "degree":
-            style = "flat" if self.config["accidental_mode"] == "flat" else "sharp"
-            tonic_label = note_name(int(self.config["tonic"]), style)
-            context_text = f"当前主音：1 = {tonic_label}"
+        context_text = self._question_context_text()
         self.context_label.configure(text=context_text)
         if context_text:
             self.context_label.pack(before=self.status_label, pady=(4, 0))

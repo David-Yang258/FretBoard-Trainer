@@ -19,6 +19,7 @@ if str(REPO_ROOT) not in sys.path:
 
 from fretboard_trainer.app import (  # noqa: E402
     CHORD_QUALITIES,
+    TheoryTrainingView,
     TrainerApplication,
     TrainingSessionView,
     _enable_high_dpi,
@@ -150,6 +151,11 @@ def _open_training_setup_bottom(app: TrainerApplication) -> None:
     _scroll_to_bottom(app)
 
 
+def _open_theory_setup_bottom(app: TrainerApplication, topic: str) -> None:
+    app.show_theory_setup(topic)
+    _scroll_to_bottom(app)
+
+
 def _live_chord(app: TrainerApplication) -> TrainingSessionView:
     config: dict[str, object] = {
         "mode": "chord",
@@ -168,10 +174,78 @@ def _live_chord(app: TrainerApplication) -> TrainingSessionView:
         "chord_quality": next(iter(CHORD_QUALITIES)),
         "chord_hint": "shape",
         "arpeggio_root": 0,
+        "arpeggio_style": "caged",
         "arpeggio_direction": "ascending",
         "adaptive_scope": None,
     }
     session = TrainingSessionView(app, config)
+    session.mount()
+    return session
+
+
+def _live_staff(app: TrainerApplication) -> TheoryTrainingView:
+    session = TheoryTrainingView(app, "staff", 4, 10)
+    session.mount()
+    return session
+
+
+def _live_sweep(app: TrainerApplication) -> TrainingSessionView:
+    config: dict[str, object] = {
+        "mode": "arpeggio",
+        "strings": list(range(6)),
+        "fret_start": 0,
+        "fret_end": 15,
+        "goal_type": "questions",
+        "goal_value": 10.0,
+        "accidental_mode": "flat",
+        "representation": "note",
+        "tonic": 0,
+        "scale_name": "自然大调",
+        "scale_direction": "root_to_degree",
+        "chord_direction": "identify",
+        "chord_root": 0,
+        "chord_quality": "大三和弦",
+        "chord_hint": "none",
+        "arpeggio_root": 0,
+        "arpeggio_style": "sweep",
+        "arpeggio_direction": "ascending",
+        "adaptive_scope": None,
+    }
+    session = TrainingSessionView(app, config)
+    session.mount()
+    return session
+
+
+def _live_harmony(app: TrainerApplication) -> TheoryTrainingView:
+    session = TheoryTrainingView(
+        app,
+        "harmony",
+        1,
+        10,
+        {
+            "scale_name": "自然大调",
+            "root": "C",
+            "chord_size": "seventh",
+            "direction": "chord_to_degree",
+        },
+    )
+    session.mount()
+    return session
+
+
+def _live_harmony_forward(app: TrainerApplication) -> TheoryTrainingView:
+    session = TheoryTrainingView(
+        app,
+        "harmony",
+        1,
+        10,
+        {
+            "scale_name": "自然大调",
+            "root": "C",
+            "chord_size": "seventh",
+            "direction": "degree_to_chord",
+        },
+    )
     session.mount()
     return session
 
@@ -218,11 +292,14 @@ def run_audit(output: Path) -> int:
                 ("stats_bottom", "训练数据底部", lambda: _open_stats_bottom(app)),
                 ("settings_bottom", "全局设置底部", lambda: _open_settings_bottom(app)),
                 ("theory_setup", "理论设置", lambda: app.show_theory_setup("interval")),
+                ("harmony_setup", "调内和弦设置", lambda: app.show_theory_setup("harmony")),
+                ("harmony_setup_bottom", "调内和弦设置底部", lambda: _open_theory_setup_bottom(app, "harmony")),
+                ("staff_setup", "五线谱设置", lambda: app.show_theory_setup("staff")),
                 ("training_setup", "和弦训练设置", lambda: app.show_setup("chord")),
                 ("training_setup_bottom", "和弦训练设置底部", lambda: _open_training_setup_bottom(app)),
             ]
         )
-        active_session: TrainingSessionView | None = None
+        active_session: TrainingSessionView | TheoryTrainingView | None = None
         try:
             for width, height in SIZES:
                 root.geometry(f"{width}x{height}+20+20")
@@ -237,6 +314,9 @@ def run_audit(output: Path) -> int:
                     if key == "training_setup_bottom":
                         for label in _missing_visible_buttons(root, ("返回", "开始训练")):
                             failures.append(f"{key}@{width}x{height}: button {label!r} is not fully visible")
+                    if key == "harmony_setup_bottom":
+                        for label in _missing_visible_buttons(root, ("返回理论首页", "开始训练")):
+                            failures.append(f"{key}@{width}x{height}: button {label!r} is not fully visible")
                     filename = output / f"{key}-{width}x{height}.png"
                     snapshots.append((f"{label}  {width}x{height}", _capture(root, filename)))
 
@@ -246,6 +326,38 @@ def run_audit(output: Path) -> int:
             failures.extend(f"live_chord@980x680: {issue}" for issue in _layout_issues(root))
             filename = output / "live-chord-980x680.png"
             snapshots.append(("和弦训练  980x680", _capture(root, filename)))
+            active_session.ended = True
+            active_session = None
+
+            active_session = _live_sweep(app)
+            root.update_idletasks()
+            failures.extend(f"live_sweep@980x680: {issue}" for issue in _layout_issues(root))
+            filename = output / "live-sweep-980x680.png"
+            snapshots.append(("扫拨路径训练  980x680", _capture(root, filename)))
+            active_session.ended = True
+            active_session = None
+
+            active_session = _live_harmony(app)
+            root.update_idletasks()
+            failures.extend(f"live_harmony@980x680: {issue}" for issue in _layout_issues(root))
+            filename = output / "live-harmony-980x680.png"
+            snapshots.append(("调内和弦训练  980x680", _capture(root, filename)))
+            active_session.ended = True
+            active_session = None
+
+            active_session = _live_harmony_forward(app)
+            root.update_idletasks()
+            failures.extend(f"live_harmony_forward@980x680: {issue}" for issue in _layout_issues(root))
+            filename = output / "live-harmony-forward-980x680.png"
+            snapshots.append(("调内和弦正向训练  980x680", _capture(root, filename)))
+            active_session.ended = True
+            active_session = None
+
+            active_session = _live_staff(app)
+            root.update_idletasks()
+            failures.extend(f"live_staff@980x680: {issue}" for issue in _layout_issues(root))
+            filename = output / "live-staff-980x680.png"
+            snapshots.append(("五线谱训练  980x680", _capture(root, filename)))
             active_session.ended = True
             active_session = None
 

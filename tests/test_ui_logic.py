@@ -12,7 +12,9 @@ from fretboard_trainer.app import (
     MODULE_COLORS,
     PRACTICE_NOTES,
     ResponseTrendChart,
+    TrainingSessionView,
     TrainerApplication,
+    _fret_from_boundaries,
     _fretboard_vertical_geometry,
     _heatmap_columns,
     _apply_color_theme,
@@ -118,6 +120,40 @@ class ResponsiveGeometryTests(unittest.TestCase):
     def test_header_enters_compact_mode_before_minimum_window_overflows(self) -> None:
         self.assertTrue(_uses_compact_header(930))
         self.assertFalse(_uses_compact_header(1100))
+
+    def test_first_and_last_fret_cells_map_to_open_and_twelfth_fret(self) -> None:
+        boundaries = [78.0 + index * 50.0 for index in range(14)]
+
+        self.assertEqual(_fret_from_boundaries(boundaries, 103.0, 0), 0)
+        self.assertEqual(_fret_from_boundaries(boundaries, 703.0, 0), 12)
+
+
+class AdaptivePromptTests(unittest.TestCase):
+    def test_review_context_keeps_original_tonic_hint_without_revealing_target(self) -> None:
+        question = app_module.Question(
+            mode="认音",
+            subtype="唱名",
+            task="choice",
+            prompt="这个位置是主音的几级？",
+            answer_label="b3",
+            target_label="b3",
+            metadata={"representation": "degree", "tonic": 2, "accidental_mode": "flat"},
+        )
+        view = object.__new__(TrainingSessionView)
+        view.last_adaptive_key = ""
+        view.adaptive_context = ""
+        tagged = view._tag_adaptive_question(
+            question,
+            {"key": "weak-note", "reason": "首答错误", "source_subtype": "唱名"},
+        )
+        view.question = tagged
+        view.config = {"mode": "adaptive"}
+
+        context = view._question_context_text()
+
+        self.assertIn("当前主音：1 = D", context)
+        self.assertIn("认音 · 唱名", context)
+        self.assertNotIn("b3", context)
 
 
 class ColorThemeTests(unittest.TestCase):

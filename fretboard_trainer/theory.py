@@ -6,11 +6,11 @@ Gb-to-C is interpreted as a fourth before its semitone quality is evaluated.
 
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 import random
 import re
 
-from .domain import CHORD_QUALITIES, INTERVAL_NAMES, ChordQuality
+from .domain import CHORD_QUALITIES, INTERVAL_NAMES, OPEN_MIDI, STRING_NUMBERS, ChordQuality
 
 
 LETTERS = ("C", "D", "E", "F", "G", "A", "B")
@@ -59,6 +59,15 @@ THEORY_DIFFICULTIES: dict[str, dict[int, str]] = {
         1: "一级 · 自然大调与自然小调",
         2: "二级 · 和声小调与旋律小调",
         3: "三级 · 七种教会调式",
+    },
+    "harmony": {
+        1: "自定义 · 调内和弦功能",
+    },
+    "staff": {
+        1: "一级 · 线内自然音",
+        2: "二级 · 上下加线",
+        3: "三级 · 吉他完整一把位音域",
+        4: "四级 · 加入升降记号",
     },
 }
 
@@ -118,6 +127,17 @@ THEORY_SCALE_FORMULAS: dict[str, tuple[str, ...]] = {
     "Locrian": ("1", "b2", "b3", "4", "b5", "b6", "b7"),
 }
 
+ROMAN_DEGREES = ("I", "II", "III", "IV", "V", "VI", "VII")
+STAFF_RANGES: dict[int, tuple[int, int, bool]] = {
+    # Guitar music is written one octave above its sounding pitch.
+    1: (64, 77, False),  # E4-F5, entirely inside the treble staff.
+    2: (60, 81, False),  # C4-A5, one ledger line on either side.
+    3: (52, 79, False),  # Written E3-G5, standard first-position range.
+    4: (52, 79, True),
+}
+_MIDI_NAMES_SHARP = ("C", "C#", "D", "D#", "E", "F", "F#", "G", "G#", "A", "A#", "B")
+_MIDI_NAMES_FLAT = ("C", "Db", "D", "Eb", "E", "F", "Gb", "G", "Ab", "A", "Bb", "B")
+
 
 @dataclass(frozen=True)
 class TheoryQuestion:
@@ -127,6 +147,17 @@ class TheoryQuestion:
     options: tuple[str, ...]
     target_label: str
     explanation: str
+    metadata: dict[str, object] = field(default_factory=dict)
+
+
+@dataclass(frozen=True)
+class DiatonicChord:
+    degree: int
+    function: str
+    root: str
+    quality_name: str
+    symbol: str
+    tones: tuple[str, ...]
 
 
 def chromatic_interval(lower_pitch_class: int, upper_pitch_class: int) -> tuple[str, int]:
@@ -206,6 +237,86 @@ def scale_tones(root: str, scale_name: str) -> tuple[str, ...]:
         spell_pitch(LETTERS[(root_index + step) % 7], (root_pitch + interval) % 12)
         for step, interval in enumerate(pattern)
     )
+
+
+def _functional_symbol(degree: int, quality_name: str) -> str:
+    numeral = ROMAN_DEGREES[degree - 1]
+    if quality_name in ("小三和弦", "小七和弦", "小大七和弦", "减三和弦", "半减七和弦", "减七和弦"):
+        numeral = numeral.lower()
+    suffixes = {
+        "大三和弦": "",
+        "小三和弦": "",
+        "增三和弦": "+",
+        "减三和弦": "°",
+        "大七和弦": "maj7",
+        "属七和弦": "7",
+        "小七和弦": "7",
+        "小大七和弦": "(maj7)",
+        "半减七和弦": "ø7",
+        "减七和弦": "°7",
+        "增大七和弦": "+maj7",
+        "增七和弦（增小七）": "+7",
+    }
+    return numeral + suffixes[quality_name]
+
+
+def diatonic_chords(root: str, scale_name: str, chord_size: str = "triad") -> tuple[DiatonicChord, ...]:
+    """Build each tertian chord of a seven-note scale with spelling intact."""
+    if chord_size not in ("triad", "seventh"):
+        raise ValueError("chord size must be triad or seventh")
+    scale = scale_tones(root, scale_name)
+    steps = (0, 2, 4) if chord_size == "triad" else (0, 2, 4, 6)
+    available = {
+        quality.intervals: name
+        for name, quality in THEORY_CHORD_QUALITIES.items()
+        if len(quality.intervals) == len(steps)
+    }
+    results: list[DiatonicChord] = []
+    for index, chord_root in enumerate(scale):
+        tones = tuple(scale[(index + step) % 7] for step in steps)
+        root_pitch = parse_spelled_note(chord_root)[2]
+        intervals = tuple((parse_spelled_note(tone)[2] - root_pitch) % 12 for tone in tones)
+        quality_name = available.get(intervals)
+        if quality_name is None:
+            raise ValueError(f"unsupported diatonic chord formula: {intervals}")
+        quality = THEORY_CHORD_QUALITIES[quality_name]
+        results.append(
+            DiatonicChord(
+                degree=index + 1,
+                function=_functional_symbol(index + 1, quality_name),
+                root=chord_root,
+                quality_name=quality_name,
+                symbol=chord_root + quality.symbol_suffix,
+                tones=tones,
+            )
+        )
+    return tuple(results)
+
+
+def parse_staff_note(note: str) -> tuple[str, str, int, int]:
+    match = re.fullmatch(r"([A-G])(b|#)?(-?\d+)", note)
+    if not match:
+        raise ValueError(f"invalid staff note: {note}")
+    letter, accidental, octave_text = match.group(1), match.group(2) or "", match.group(3)
+    octave = int(octave_text)
+    pitch_class = (NATURAL_PITCH[letter] + ACCIDENTAL_VALUE[accidental]) % 12
+    return letter, accidental, octave, (octave + 1) * 12 + pitch_class
+
+
+def guitar_positions_for_written_midi(written_midi: int, max_fret: int = 12) -> tuple[str, ...]:
+    """Return positions for guitar notation, which sounds one octave lower."""
+    sounding_midi = written_midi - 12
+    positions = []
+    for string, open_midi in enumerate(OPEN_MIDI):
+        fret = sounding_midi - open_midi
+        if 0 <= fret <= max_fret:
+            positions.append(f"{STRING_NUMBERS[string]}弦{fret}品")
+    return tuple(positions)
+
+
+def _staff_note_name(midi: int, use_flat: bool = False) -> str:
+    names = _MIDI_NAMES_FLAT if use_flat else _MIDI_NAMES_SHARP
+    return f"{names[midi % 12]}{midi // 12 - 1}"
 
 
 class TheoryQuestionFactory:
@@ -316,6 +427,102 @@ class TheoryQuestionFactory:
             options=tuple(options),
             target_label=f"{root} {scale_name}",
             explanation="按调式音程结构逐级构成，每个字母名称依次使用一次。",
+        )
+
+    def harmony_question(
+        self,
+        scale_name: str,
+        chord_size: str,
+        direction: str,
+        root: str | None = None,
+    ) -> TheoryQuestion:
+        if scale_name not in THEORY_SCALES:
+            raise ValueError("unknown scale")
+        if chord_size not in ("triad", "seventh"):
+            raise ValueError("unknown chord size")
+        if direction not in ("degree_to_chord", "chord_to_degree"):
+            raise ValueError("unknown harmony direction")
+        while True:
+            selected_root = root or self.rng.choice(ROOT_SPELLINGS)
+            try:
+                chords = diatonic_chords(selected_root, scale_name, chord_size)
+                break
+            except ValueError:
+                if root is not None:
+                    raise
+        chord = self.rng.choice(chords)
+        size_label = "三和弦" if chord_size == "triad" else "七和弦"
+        tones = " · ".join(chord.tones)
+        if direction == "degree_to_chord":
+            answer = f"{chord.symbol}（{chord.quality_name}）"
+            options = [f"{item.symbol}（{item.quality_name}）" for item in chords]
+            prompt = f"{selected_root} {scale_name}：{chord.function} 级{size_label}是什么？"
+        else:
+            answer = chord.function
+            options = [item.function for item in chords]
+            prompt = f"{chord.symbol} 是 {selected_root} {scale_name}的哪个{size_label}功能级？"
+        return TheoryQuestion(
+            topic="理论·调内和弦",
+            prompt=prompt,
+            answer=answer,
+            options=tuple(options),
+            target_label=f"{selected_root} {scale_name} · {chord.function}",
+            explanation=f"{chord.function} = {tones}，构成 {chord.symbol}（{chord.quality_name}）。",
+            metadata={
+                "root": selected_root,
+                "scale": scale_name,
+                "chord_size": chord_size,
+                "direction": direction,
+                "degree": chord.degree,
+                "function": chord.function,
+                "chord": chord.symbol,
+                "quality": chord.quality_name,
+            },
+        )
+
+    def staff_question(self, difficulty: int = 1) -> TheoryQuestion:
+        difficulty = min(max(difficulty, 1), 4)
+        low, high, chromatic = STAFF_RANGES[difficulty]
+        pitch_pool = [
+            midi
+            for midi in range(low, high + 1)
+            if chromatic or midi % 12 in NATURAL_PITCH.values()
+        ]
+        written_midi = self.rng.choice(pitch_pool)
+        use_flat = chromatic and written_midi % 12 not in NATURAL_PITCH.values() and bool(self.rng.randrange(2))
+        answer = _staff_note_name(written_midi, use_flat)
+
+        nearby = sorted(
+            (midi for midi in pitch_pool if midi != written_midi),
+            key=lambda midi: (abs(midi - written_midi), self.rng.random()),
+        )
+        distractors: list[str] = []
+        for midi in nearby:
+            candidate = _staff_note_name(midi, use_flat if chromatic else False)
+            if candidate not in distractors and candidate != answer:
+                distractors.append(candidate)
+            if len(distractors) == 3:
+                break
+        options = [answer] + distractors
+        self.rng.shuffle(options)
+        sounding_midi = written_midi - 12
+        sounding_name = _staff_note_name(sounding_midi, use_flat)
+        positions = guitar_positions_for_written_midi(written_midi)
+        position_text = " / ".join(positions) if positions else "当前 0–12 品范围外"
+        return TheoryQuestion(
+            topic="理论·五线谱",
+            prompt="识别谱面音符的音名与八度",
+            answer=answer,
+            options=tuple(options),
+            target_label=answer,
+            explanation=f"谱面 {answer}；吉他实际发声 {sounding_name}，可在 {position_text} 演奏。",
+            metadata={
+                "staff_note": answer,
+                "written_midi": written_midi,
+                "sounding_midi": sounding_midi,
+                "positions": list(positions),
+                "difficulty": difficulty,
+            },
         )
 
     @staticmethod

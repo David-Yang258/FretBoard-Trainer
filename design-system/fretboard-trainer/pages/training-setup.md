@@ -22,3 +22,7 @@
   or spacing.
 - Horizontal resizing may expand the card and explanatory copy, while controls retain
   stable readable widths.
+- On theory setup pages, place explanatory copy beneath its control at minimum width;
+  do not force the selector and a long note to compete in one row.
+- Arpeggio setup exposes CAGED and sweep as an explicit mode control. Direction remains
+  a separate selector so path construction and pitch direction are never conflated.
