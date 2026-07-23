@@ -117,13 +117,20 @@ class ProfileStoreTests(unittest.TestCase):
             path = Path(folder) / "profiles.json"
             store = ProfileStore(path)
             username = store.ensure_user("Settings")
+            self.assertEqual(store.settings(username)["color_theme"], "vintage_sunset")
             self.assertEqual(store.settings(username)["instrument_style"], "acoustic")
             self.assertEqual(store.settings(username)["fret_spacing"], "realistic")
             store.update_settings(
                 username,
-                {"instrument_style": "electric", "audio_enabled": False, "unknown": "ignored"},
+                {
+                    "color_theme": "maple_acoustic",
+                    "instrument_style": "electric",
+                    "audio_enabled": False,
+                    "unknown": "ignored",
+                },
             )
             reloaded = ProfileStore(path)
+            self.assertEqual(reloaded.settings(username)["color_theme"], "maple_acoustic")
             self.assertEqual(reloaded.settings(username)["instrument_style"], "electric")
             self.assertFalse(reloaded.settings(username)["audio_enabled"])
             self.assertNotIn("unknown", reloaded.settings(username))

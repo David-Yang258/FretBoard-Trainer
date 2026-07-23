@@ -7,11 +7,16 @@ from unittest.mock import patch
 from fretboard_trainer import app as app_module
 from fretboard_trainer.fret_notes import FRET_NOTE_ITEMS, SOURCED_FRET_NOTES
 from fretboard_trainer.app import (
+    COLORS,
+    COLOR_THEMES,
+    MODULE_COLORS,
     PRACTICE_NOTES,
     ResponseTrendChart,
     TrainerApplication,
     _fretboard_vertical_geometry,
     _heatmap_columns,
+    _apply_color_theme,
+    _theme_brand,
     _uses_compact_header,
     _visible_canvas_extent,
 )
@@ -115,6 +120,27 @@ class ResponsiveGeometryTests(unittest.TestCase):
         self.assertFalse(_uses_compact_header(1100))
 
 
+class ColorThemeTests(unittest.TestCase):
+    def tearDown(self) -> None:
+        _apply_color_theme("vintage_sunset")
+
+    def test_palettes_share_roles_and_switch_without_replacing_color_mapping(self) -> None:
+        color_mapping_id = id(COLORS)
+        self.assertEqual(set(COLOR_THEMES["vintage_sunset"]), set(COLOR_THEMES["maple_acoustic"]))
+
+        selected = _apply_color_theme("maple_acoustic")
+
+        self.assertEqual(selected, "maple_acoustic")
+        self.assertEqual(id(COLORS), color_mapping_id)
+        self.assertEqual(COLORS["primary"], "#d2a15d")
+        self.assertEqual(MODULE_COLORS[0], COLORS["primary"])
+        self.assertIn("MAPLE", _theme_brand())
+
+    def test_unknown_theme_falls_back_to_vintage_sunset(self) -> None:
+        self.assertEqual(_apply_color_theme("not-a-theme"), "vintage_sunset")
+        self.assertIn("SUNSET", _theme_brand(compact=True))
+
+
 class ScrollRoutingTests(unittest.TestCase):
     def test_mousewheel_scrolls_only_when_pointer_is_over_active_surface(self) -> None:
         class Canvas:
@@ -156,8 +182,8 @@ class ScrollRoutingTests(unittest.TestCase):
 
 class FretNoteRotationTests(unittest.TestCase):
     def test_reviewed_notes_have_unique_copy_and_complete_source_metadata(self) -> None:
-        self.assertEqual(len(FRET_NOTE_ITEMS), 14)
-        self.assertEqual(len(SOURCED_FRET_NOTES), 8)
+        self.assertEqual(len(FRET_NOTE_ITEMS), 20)
+        self.assertEqual(len(SOURCED_FRET_NOTES), 14)
         self.assertEqual(len({item.text for item in FRET_NOTE_ITEMS}), len(FRET_NOTE_ITEMS))
         self.assertTrue(all(len(item.text) <= 52 for item in FRET_NOTE_ITEMS))
         self.assertTrue(all(item.source_url.startswith("https://") for item in SOURCED_FRET_NOTES))

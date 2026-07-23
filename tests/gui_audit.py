@@ -246,6 +246,33 @@ def run_audit(output: Path) -> int:
             failures.extend(f"live_chord@980x680: {issue}" for issue in _layout_issues(root))
             filename = output / "live-chord-980x680.png"
             snapshots.append(("和弦训练  980x680", _capture(root, filename)))
+            active_session.ended = True
+            active_session = None
+
+            app.settings = app.store.update_settings(app.active_user, {"color_theme": "maple_acoustic"})
+            app._configure_color_theme("maple_acoustic")
+            maple_pages: list[tuple[str, str, Callable[[], object]]] = [
+                ("maple_dashboard", "枫木主题首页", app.show_dashboard),
+                ("maple_settings", "枫木主题设置", app.show_global_settings),
+                ("maple_stats", "枫木主题数据", app.show_stats),
+                ("maple_manual", "枫木主题手册", app.show_manual),
+                ("maple_training_setup_bottom", "枫木训练设置底部", lambda: _open_training_setup_bottom(app)),
+            ]
+            for key, label, mount in maple_pages:
+                mount()
+                root.update_idletasks()
+                failures.extend(f"{key}@980x680: {issue}" for issue in _layout_issues(root))
+                if key == "maple_training_setup_bottom":
+                    for button_label in _missing_visible_buttons(root, ("返回", "开始训练")):
+                        failures.append(f"{key}@980x680: button {button_label!r} is not fully visible")
+                filename = output / f"{key}-980x680.png"
+                snapshots.append((f"{label}  980x680", _capture(root, filename)))
+
+            active_session = _live_chord(app)
+            root.update_idletasks()
+            failures.extend(f"maple_live_chord@980x680: {issue}" for issue in _layout_issues(root))
+            filename = output / "maple-live-chord-980x680.png"
+            snapshots.append(("枫木和弦训练  980x680", _capture(root, filename)))
         finally:
             if active_session is not None:
                 active_session.ended = True

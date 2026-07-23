@@ -54,38 +54,79 @@ from .theory import (
 )
 
 
-COLORS = {
-    "bg": "#1b1216",
-    "header": "#28191d",
-    "panel": "#302126",
-    "panel_2": "#3b292e",
-    "panel_hover": "#4a3138",
-    "panel_active": "#5a3940",
-    "fretboard": "#a76f45",
-    "fretboard_dark": "#5b3931",
-    "text": "#f7e8cf",
-    "muted": "#cdbdad",
-    "muted_dark": "#917e78",
-    "primary": "#e76f51",
-    "primary_hover": "#f18b69",
-    "primary_dark": "#994939",
-    "accent": "#f2b66d",
-    "accent_hover": "#ffd08a",
-    "accent_dark": "#704038",
-    "blue": "#6fa7a0",
-    "good": "#7eaa8e",
-    "bad": "#e07162",
-    "warning": "#d99355",
-    "line": "#594047",
-    "line_bright": "#80605f",
-    "focus": "#f0c58d",
-    "brass": "#d7a85d",
-    "paper": "#f1d9b5",
-    "shadow": "#120c0f",
-    "groove": "#211519",
-    "chart_fill": "#42282e",
-    "wood_grain": "#76483a",
+COLOR_THEMES = {
+    "vintage_sunset": {
+        "bg": "#1b1216",
+        "header": "#28191d",
+        "panel": "#302126",
+        "panel_2": "#3b292e",
+        "panel_hover": "#4a3138",
+        "panel_active": "#5a3940",
+        "fretboard": "#a76f45",
+        "fretboard_dark": "#5b3931",
+        "text": "#f7e8cf",
+        "muted": "#cdbdad",
+        "muted_dark": "#917e78",
+        "primary": "#e76f51",
+        "primary_hover": "#f18b69",
+        "primary_dark": "#994939",
+        "accent": "#f2b66d",
+        "accent_hover": "#ffd08a",
+        "accent_dark": "#704038",
+        "blue": "#6fa7a0",
+        "good": "#7eaa8e",
+        "bad": "#e07162",
+        "warning": "#d99355",
+        "line": "#594047",
+        "line_bright": "#80605f",
+        "focus": "#f0c58d",
+        "brass": "#d7a85d",
+        "paper": "#f1d9b5",
+        "shadow": "#120c0f",
+        "groove": "#211519",
+        "chart_fill": "#42282e",
+        "wood_grain": "#76483a",
+    },
+    "maple_acoustic": {
+        "bg": "#1d1813",
+        "header": "#2b221a",
+        "panel": "#342a20",
+        "panel_2": "#403326",
+        "panel_hover": "#51412f",
+        "panel_active": "#614d38",
+        "fretboard": "#c79658",
+        "fretboard_dark": "#74513a",
+        "text": "#fff0d2",
+        "muted": "#d5c2a1",
+        "muted_dark": "#9f896d",
+        "primary": "#d2a15d",
+        "primary_hover": "#e2b977",
+        "primary_dark": "#8a6037",
+        "accent": "#f0c77e",
+        "accent_hover": "#ffdfa0",
+        "accent_dark": "#76513c",
+        "blue": "#5f9c92",
+        "good": "#7faa83",
+        "bad": "#d36c54",
+        "warning": "#c8823b",
+        "line": "#5f4a39",
+        "line_bright": "#8c6e50",
+        "focus": "#f4d49a",
+        "brass": "#c9974e",
+        "paper": "#f7e4bc",
+        "shadow": "#100d0a",
+        "groove": "#17120e",
+        "chart_fill": "#4b3927",
+        "wood_grain": "#8e613f",
+    },
 }
+
+THEME_LABELS = {
+    "vintage_sunset": "日落复古",
+    "maple_acoustic": "枫木原声",
+}
+CURRENT_COLOR_THEME = "vintage_sunset"
+COLORS = dict(COLOR_THEMES[CURRENT_COLOR_THEME])
 
 FONT = "Noto Sans SC"
 DISPLAY = "Noto Serif SC"
@@ -101,12 +142,29 @@ SPACING = {
     "xl": 32,
 }
 
-MODULE_COLORS = (
+MODULE_COLORS = [
     COLORS["primary"],
     COLORS["accent"],
     COLORS["blue"],
     COLORS["brass"],
-)
+]
+
+
+def _apply_color_theme(theme_name: str) -> str:
+    """Update shared color roles before rebuilding the current page."""
+    global CURRENT_COLOR_THEME
+    selected = theme_name if theme_name in COLOR_THEMES else "vintage_sunset"
+    CURRENT_COLOR_THEME = selected
+    COLORS.clear()
+    COLORS.update(COLOR_THEMES[selected])
+    MODULE_COLORS[:] = [COLORS["primary"], COLORS["accent"], COLORS["blue"], COLORS["brass"]]
+    return selected
+
+
+def _theme_brand(compact: bool = False) -> str:
+    collection = "MAPLE" if CURRENT_COLOR_THEME == "maple_acoustic" else "SUNSET"
+    suffix = "CO." if compact else "PRACTICE CO."
+    return f"FRETBOARD  /  {collection} {suffix}"
 
 MODE_DETAILS = {
     "note_selection": ("找位置", "从音名或唱名出发，在指定琴弦上找到位置。", "音 → 位置"),
@@ -479,11 +537,11 @@ def make_badge(
     tone: str = "info",
 ) -> tk.Label:
     palettes = {
-        "info": ("#29413f", COLORS["blue"]),
-        "success": ("#30443a", COLORS["good"]),
-        "warning": ("#4b3529", COLORS["accent"]),
-        "primary": ("#4b2b2c", COLORS["primary_hover"]),
-        "danger": ("#4d292d", COLORS["bad"]),
+        "info": (_blend_color(COLORS["panel"], COLORS["blue"], 0.22), COLORS["blue"]),
+        "success": (_blend_color(COLORS["panel"], COLORS["good"], 0.22), COLORS["good"]),
+        "warning": (_blend_color(COLORS["panel"], COLORS["accent"], 0.20), COLORS["accent"]),
+        "primary": (_blend_color(COLORS["panel"], COLORS["primary"], 0.22), COLORS["primary_hover"]),
+        "danger": (_blend_color(COLORS["panel"], COLORS["bad"], 0.20), COLORS["bad"]),
         "neutral": (COLORS["panel_2"], COLORS["muted"]),
     }
     background, foreground = palettes.get(tone, palettes["info"])
@@ -1287,12 +1345,31 @@ class TrainerApplication:
         self.store = store or ProfileStore()
         _configure_native_fonts(self.root)
         ANIMATIONS_ENABLED = _system_animations_enabled()
+        self.active_user = self.store.active_user
+        self.settings = self.store.settings(self.active_user) if self.active_user else {
+            "color_theme": "vintage_sunset",
+            "instrument_style": "acoustic",
+            "fret_spacing": "realistic",
+            "audio_enabled": True,
+            "choice_layout": "compact",
+        }
         self.root.title("Fretboard Trainer · 吉他指板训练器")
         self.root.geometry("1180x780")
         self.root.minsize(980, 680)
-        self.root.configure(bg=COLORS["bg"])
         self.root.option_add("*Font", (FONT, 10))
         self.root.option_add("*Menu.tearOff", False)
+        self._configure_color_theme(str(self.settings.get("color_theme", "vintage_sunset")))
+        self.content: tk.Frame | None = None
+        self._scroll_canvas: tk.Canvas | None = None
+        self._fret_note_index = -1
+        self._fret_note_label: tk.Label | None = None
+        self.root.bind_all("<MouseWheel>", self._route_mousewheel, add="+")
+        self.audio = AudioPlayer(bool(self.settings["audio_enabled"]))
+
+    def _configure_color_theme(self, theme_name: str) -> None:
+        selected = _apply_color_theme(theme_name)
+        self.settings["color_theme"] = selected
+        self.root.configure(bg=COLORS["bg"])
         self.root.option_add("*selectBackground", COLORS["primary_dark"])
         self.root.option_add("*selectForeground", COLORS["text"])
         style = ttk.Style(self.root)
@@ -1308,19 +1385,6 @@ class TrainerApplication:
             "Trainer.Vertical.TScrollbar",
             background=[("active", COLORS["primary"]), ("!active", COLORS["line"])],
         )
-        self.content: tk.Frame | None = None
-        self._scroll_canvas: tk.Canvas | None = None
-        self._fret_note_index = -1
-        self._fret_note_label: tk.Label | None = None
-        self.root.bind_all("<MouseWheel>", self._route_mousewheel, add="+")
-        self.active_user = self.store.active_user
-        self.settings = self.store.settings(self.active_user) if self.active_user else {
-            "instrument_style": "acoustic",
-            "fret_spacing": "realistic",
-            "audio_enabled": True,
-            "choice_layout": "compact",
-        }
-        self.audio = AudioPlayer(bool(self.settings["audio_enabled"]))
 
     def start(self) -> None:
         if self.active_user:
@@ -1443,7 +1507,7 @@ class TrainerApplication:
         GuitarPickMark(bar).pack(side="left", padx=(0, 10))
         brand = tk.Frame(bar, bg=COLORS["header"])
         brand.pack(side="left")
-        brand_code = tk.Label(brand, text="FRETBOARD  /  SUNSET PRACTICE CO.", bg=COLORS["header"], fg=COLORS["accent"], font=(VINTAGE, 7, "bold"))
+        brand_code = tk.Label(brand, text=_theme_brand(), bg=COLORS["header"], fg=COLORS["accent"], font=(VINTAGE, 7, "bold"))
         brand_code.pack(anchor="w")
         tk.Label(brand, text=title, bg=COLORS["header"], fg=COLORS["text"], font=(DISPLAY, 14, "bold")).pack(anchor="w")
         if show_navigation:
@@ -1486,7 +1550,7 @@ class TrainerApplication:
 
             def update_header_density(event: tk.Event) -> None:
                 compact = _uses_compact_header(event.width)
-                brand_code.configure(text="FRETBOARD  /  SUNSET CO." if compact else "FRETBOARD  /  SUNSET PRACTICE CO.")
+                brand_code.configure(text=_theme_brand(compact))
                 for button, full_label, compact_label in nav_buttons:
                     button.configure(text=compact_label if compact else full_label, padx=7 if compact else 11)
                 separator.pack_configure(padx=4 if compact else 7)
@@ -1580,6 +1644,7 @@ class TrainerApplication:
 
     def _reload_settings(self) -> None:
         self.settings = self.store.settings(self.active_user)
+        self._configure_color_theme(str(self.settings["color_theme"]))
         self.audio.enabled = bool(self.settings["audio_enabled"])
 
     def show_theory(self) -> None:
@@ -1948,6 +2013,7 @@ class TrainerApplication:
             font=(MONO, 9, "bold"),
         ).grid(row=1, column=0, columnspan=3, sticky="w", pady=(0, 6))
 
+        color_theme = tk.StringVar(value=str(self.settings["color_theme"]))
         instrument = tk.StringVar(value=str(self.settings["instrument_style"]))
         fret_spacing = tk.StringVar(value=str(self.settings["fret_spacing"]))
         audio_enabled = tk.BooleanVar(value=bool(self.settings["audio_enabled"]))
@@ -1959,7 +2025,32 @@ class TrainerApplication:
                 make_radiobutton(group, text_value, variable, value).pack(side="left", padx=(0, 16))
             return group
 
+        def theme_group() -> tk.Frame:
+            group = tk.Frame(settings_card, bg=COLORS["panel"])
+            for value in ("vintage_sunset", "maple_acoustic"):
+                label = THEME_LABELS[value]
+                option = tk.Frame(group, bg=COLORS["panel"])
+                option.pack(side="left", padx=(0, 16))
+                palette = COLOR_THEMES[value]
+                swatch = tk.Canvas(
+                    option,
+                    width=28,
+                    height=16,
+                    bg=palette["bg"],
+                    highlightbackground=palette["line_bright"],
+                    highlightthickness=1,
+                    bd=0,
+                    cursor="hand2",
+                )
+                swatch.create_rectangle(0, 0, 14, 16, fill=palette["primary"], outline="")
+                swatch.create_rectangle(14, 0, 28, 16, fill=palette["blue"], outline="")
+                swatch.pack(side="left", padx=(0, 5))
+                swatch.bind("<Button-1>", lambda _event, selected=value: color_theme.set(selected))
+                make_radiobutton(option, label, color_theme, value).pack(side="left")
+            return group
+
         rows = [
+            ("界面主题", theme_group(), "保存后应用到全部页面；不会改变训练判定与数据"),
             ("指板外观", radio_group(instrument, [("木吉他", "acoustic"), ("电吉他", "electric")]), "只改变材质与配色；当前仍为标准调弦"),
             ("品格间距", radio_group(fret_spacing, [("真实比例", "realistic"), ("等间距", "equal")]), "真实比例逐品缩短；等间距更便于快速定位"),
             ("点击音高", radio_group(audio_enabled, [("开启", True), ("关闭", False)]), "位置题点击时发声；认音程可反复播放"),
@@ -1993,12 +2084,14 @@ class TrainerApplication:
             self.settings = self.store.update_settings(
                 self.active_user,
                 {
+                    "color_theme": color_theme.get(),
                     "instrument_style": instrument.get(),
                     "fret_spacing": fret_spacing.get(),
                     "audio_enabled": audio_enabled.get(),
                     "choice_layout": choice_layout.get(),
                 },
             )
+            self._configure_color_theme(str(self.settings["color_theme"]))
             self.audio.enabled = bool(self.settings["audio_enabled"])
             self.show_dashboard()
 

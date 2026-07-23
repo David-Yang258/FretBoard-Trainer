@@ -103,6 +103,48 @@ FRET_NOTE_ITEMS = (
         "https://dbpedia.org/data/Jimi_Hendrix.json",
         "property/quote：Hendrix on jazz music。",
     ),
+    FretNote(
+        "Tony Iommi 的自制指套来自旧洗洁精瓶，还用皮夹克包住表面。",
+        "乐手轶事",
+        "Wikipedia: Tony Iommi",
+        "https://en.wikipedia.org/wiki/Tony_Iommi",
+        "Early life 章节：指套由旧 Fairy Liquid 瓶塑形，并覆以皮夹克材料。",
+    ),
+    FretNote(
+        "Django 左手两指烧伤后，靠食指与中指重新学会演奏。",
+        "乐手轶事",
+        "Wikipedia: Django Reinhardt",
+        "https://en.wikipedia.org/wiki/Django_Reinhardt",
+        "Marriage and injury 章节：左手无名指与小指烧伤后重新学习演奏。",
+    ),
+    FretNote(
+        "Red Special 的琴颈木料来自旧壁炉架，虫孔还用火柴梗填过。",
+        "吉他冷知识",
+        "Wikipedia: Red Special",
+        "https://en.wikipedia.org/wiki/Red_Special",
+        "Construction 章节：琴颈来自旧壁炉架，虫孔用 matchsticks 填补。",
+    ),
+    FretNote(
+        "B.B. King 曾从起火现场折返救琴，后来把琴命名为 Lucille。",
+        "乐手轶事",
+        "Wikipedia: B. B. King",
+        "https://en.wikipedia.org/wiki/B._B._King",
+        "Career 章节：从火场取回吉他，并以争执涉及的女子 Lucille 命名。",
+    ),
+    FretNote(
+        "Les Paul 的“Log”原型启发了后来 Gibson Les Paul 的设计。",
+        "吉他冷知识",
+        "Wikipedia: Les Paul",
+        "https://en.wikipedia.org/wiki/Les_Paul",
+        "导言：实心电吉他原型 The Log 启发了 Gibson Les Paul。",
+    ),
+    FretNote(
+        "Les Paul 的早期实验涵盖叠录、磁带延迟、相位和多轨录音。",
+        "吉他冷知识",
+        "Wikipedia: Les Paul",
+        "https://en.wikipedia.org/wiki/Les_Paul",
+        "导言：列出 overdubbing、tape delay、phasing 与 multitrack recording。",
+    ),
 )
 
 PRACTICE_NOTES = tuple(item.text for item in FRET_NOTE_ITEMS)

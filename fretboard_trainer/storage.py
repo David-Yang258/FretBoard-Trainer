@@ -11,6 +11,7 @@ from typing import Any
 
 SCHEMA_VERSION = 1
 DEFAULT_SETTINGS: dict[str, Any] = {
+    "color_theme": "vintage_sunset",
     "instrument_style": "acoustic",
     "fret_spacing": "realistic",
     "audio_enabled": True,

@@ -14,7 +14,7 @@
   scroll surface.
 - Do not change field validation, training configuration keys, question generation,
   timing or profile persistence when adapting the layout.
-- Keep keyboard focus visible and maintain the existing Vintage Sunset control style.
+- Keep keyboard focus visible and use the active global color theme consistently.
 
 ## Responsive Rule
 

@@ -1,13 +1,13 @@
-# Fretboard Trainer: Vintage Sunset Design System
+# Fretboard Trainer: Vintage Sunset + Maple Acoustic Design System
 
 > Native Tkinter source of truth, synthesized from `ui-ux-pro-max` Vintage Analog,
 > Skeuomorphism, music typography, chart and accessibility research.
 
 ## Direction
 
-The product should feel like a well-kept guitar practice room at sunset: rosewood,
-brass hardware, warm paper labels, an oxidized-teal amplifier face and restrained
-coral light. It is tactile and musical, but remains a dense training tool.
+The product offers two views of the same well-kept guitar practice room. Vintage
+Sunset uses rosewood, coral light and old gold. Maple Acoustic uses honey maple,
+walnut, brass and oxidized teal. Both remain tactile, musical and work-focused.
 
 Use analog references as functional details, not decoration pasted over content:
 
@@ -42,6 +42,19 @@ body copy, fake leather everywhere, and a wall of identical outlined rectangles.
 
 Warm colors must be balanced by teal and cream. Do not let the UI collapse into a
 brown/orange monochrome theme. Color is never the sole status indicator.
+
+### Maple Acoustic Override
+
+| Token | Hex | Purpose |
+|---|---:|---|
+| Background | `#1d1813` | Deep resin-black ground |
+| Header | `#2b221a` | Walnut console surface |
+| Panel | `#342a20` | Warm work surface |
+| Maple | `#d2a15d` | Primary identity and focus |
+| Honey | `#f0c77e` | Start/confirm action |
+| Oxidized teal | `#5f9c92` | Cool counterpoint and information |
+| Cream text | `#fff0d2` | Primary copy |
+| Border | `#5f4a39` | Low-contrast wood structure |
 
 ## Typography
 
@@ -116,8 +129,8 @@ brown/orange monochrome theme. Color is never the sole status indicator.
 - The active scroll surface supports a visible scrollbar, wheel, Page Up/Down,
   Home and End.
 - Every page ends with a fixed 28 px `FRET NOTE` strip outside the content flow.
-- Footer copy is one calm sentence only. It alternates six original practice notes
-  with eight source-reviewed guitar facts or musician anecdotes; it never carries a
+- Footer copy is one calm sentence only. It rotates six original practice notes
+  with fourteen source-reviewed guitar facts or musician anecdotes; it never carries a
   required command or status. Source metadata lives outside the footer.
 
 ## Delivery Checklist
@@ -127,5 +140,6 @@ brown/orange monochrome theme. Color is never the sole status indicator.
 - [ ] Line-chart hover remains responsive across all 30 points.
 - [ ] No panel wall: rails/rules replace unnecessary bright outlines.
 - [ ] Vintage display type is used selectively; body copy remains readable.
+- [ ] Both color themes rebuild every page from the same semantic color roles.
 - [ ] Fretboard strings are parallel and equal thickness.
 - [ ] Unit tests, GUI smoke and three-size screenshots pass.
