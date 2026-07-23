@@ -210,6 +210,20 @@ class QuestionFactoryTests(unittest.TestCase):
                         self.assertEqual(pitches[midpoint:], sorted(pitches[midpoint:], reverse=True))
                         self.assertEqual(path[0], path[-1])
 
+    def test_caged_arpeggio_prompt_identifies_shape_and_root_strings(self) -> None:
+        labels_by_shape: dict[str, str] = {}
+        for _ in range(120):
+            question = self.factory.arpeggio_path(
+                self.strings, 0, 15, 0, "大三和弦", "ascending", "flat", "caged"
+            )
+            shape = str(question.metadata["reference_shape_label"])
+            root_strings = str(question.metadata["root_strings"])
+            labels_by_shape.setdefault(shape, question.target_label)
+            self.assertIn(shape, question.prompt)
+            self.assertIn(f"根音弦 {root_strings}", question.prompt)
+        self.assertGreaterEqual(len(labels_by_shape), 2)
+        self.assertEqual(len(set(labels_by_shape.values())), len(labels_by_shape))
+
     def test_sweep_paths_use_adjacent_strings_and_one_or_two_notes_per_string(self) -> None:
         for root_pitch_class in range(12):
             for quality_name, quality in CHORD_QUALITIES.items():

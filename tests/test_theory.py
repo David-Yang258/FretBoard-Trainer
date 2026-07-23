@@ -10,13 +10,17 @@ from fretboard_trainer.theory import (
     THEORY_DIFFICULTIES,
     THEORY_SCALE_FORMULAS,
     THEORY_SCALES,
+    PROGRESSION_PATTERNS,
+    ROMAN_DEGREES,
     TheoryQuestionFactory,
     chord_tones,
     chromatic_interval,
     diatonic_chords,
     guitar_positions_for_written_midi,
+    harmony_answer_parts,
     parse_staff_note,
     scale_tones,
+    spelled_interval_semitones,
     theoretical_degree_interval,
     theoretical_interval,
 )
@@ -42,6 +46,11 @@ class TheoryRuleTests(unittest.TestCase):
     def test_requested_interval_examples_are_spelling_aware(self) -> None:
         self.assertEqual(theoretical_degree_interval("#3", "7"), "减五度")
         self.assertEqual(theoretical_interval("Gb", "C"), "增四度")
+        self.assertEqual(theoretical_interval("C", "C#"), "增一度")
+        self.assertEqual(theoretical_interval("C", "Db"), "小二度")
+        self.assertEqual(theoretical_interval("C#", "C"), "减八度")
+        self.assertEqual(theoretical_interval("Gb", "C#"), "重增四度")
+        self.assertEqual(spelled_interval_semitones("Gb", "F#"), 12)
 
     def test_requested_chord_examples(self) -> None:
         self.assertEqual(chord_tones("F", "大七和弦"), ("F", "A", "C", "E"))
@@ -105,17 +114,46 @@ class TheoryRuleTests(unittest.TestCase):
                     self.assertEqual(len(chords), 7, (root, scale_name, chord_size))
                     self.assertEqual(len({chord.function for chord in chords}), 7)
 
-    def test_harmony_questions_support_both_directions_and_seven_choices(self) -> None:
+    def test_harmony_questions_use_builder_forward_and_choices_reverse(self) -> None:
         factory = TheoryQuestionFactory(random.Random(7))
         for direction in ("degree_to_chord", "chord_to_degree"):
             for chord_size in ("triad", "seventh"):
                 for _ in range(30):
                     question = factory.harmony_question("自然大调", chord_size, direction, "C")
                     self.assertEqual(question.topic, "理论·调内和弦")
-                    self.assertEqual(len(question.options), 7)
-                    self.assertEqual(len(set(question.options)), 7)
-                    self.assertIn(question.answer, question.options)
+                    if direction == "degree_to_chord":
+                        self.assertEqual(question.options, ())
+                        self.assertEqual(question.metadata["response_mode"], "harmony_builder")
+                        neutral_degree = ROMAN_DEGREES[int(question.metadata["degree"]) - 1]
+                        self.assertIn(f"{neutral_degree} 级", question.prompt)
+                        parts = [question.metadata["answer_root"], question.metadata["answer_triad_quality"]]
+                        if chord_size == "seventh":
+                            parts.append(question.metadata["answer_seventh_kind"])
+                        self.assertEqual(question.answer, " · ".join(str(part) for part in parts))
+                    else:
+                        self.assertEqual(len(question.options), 7)
+                        self.assertEqual(len(set(question.options)), 7)
+                        self.assertIn(question.answer, question.options)
                     self.assertIn(question.metadata["function"], {chord.function for chord in diatonic_chords("C", "自然大调", chord_size)})
+
+    def test_harmony_builder_separates_triad_quality_and_seventh_kind(self) -> None:
+        c_major_sevenths = diatonic_chords("C", "自然大调", "seventh")
+        self.assertEqual(harmony_answer_parts(c_major_sevenths[0]), ("C", "大三和弦", "大七音"))
+        self.assertEqual(harmony_answer_parts(c_major_sevenths[1]), ("D", "小三和弦", "小七音"))
+        self.assertEqual(harmony_answer_parts(c_major_sevenths[6]), ("B", "减三和弦", "小七音"))
+
+    def test_progression_questions_cover_four_common_patterns_both_directions(self) -> None:
+        factory = TheoryQuestionFactory(random.Random(20260724))
+        for direction in ("function_to_chords", "chords_to_function"):
+            seen = set()
+            for _ in range(120):
+                question = factory.progression_question(direction, "C")
+                self.assertEqual(question.topic, "理论·和声进行")
+                self.assertEqual(len(question.options), 4)
+                self.assertEqual(len(set(question.options)), 4)
+                self.assertIn(question.answer, question.options)
+                seen.add(question.metadata["progression"])
+            self.assertEqual(seen, set(PROGRESSION_PATTERNS))
 
     def test_staff_questions_match_written_pitch_and_guitar_octave(self) -> None:
         factory = TheoryQuestionFactory(random.Random(11))
@@ -134,6 +172,7 @@ class TheoryRuleTests(unittest.TestCase):
         self.assertEqual(len(THEORY_DIFFICULTIES["interval"]), 5)
         self.assertEqual(len(THEORY_DIFFICULTIES["chord"]), 5)
         self.assertEqual(len(THEORY_DIFFICULTIES["scale"]), 3)
+        self.assertEqual(len(THEORY_DIFFICULTIES["progression"]), 1)
         self.assertEqual(len(THEORY_DIFFICULTIES["staff"]), 4)
 
 

@@ -5,6 +5,7 @@ from __future__ import annotations
 from bisect import bisect_right
 import ctypes
 from dataclasses import replace
+from datetime import datetime, timedelta
 import io
 import math
 import random
@@ -45,6 +46,8 @@ from .theory import (
     THEORY_DIFFICULTIES,
     THEORY_SCALE_FORMULAS,
     THEORY_SCALES,
+    TRIAD_QUALITY_OPTIONS,
+    SEVENTH_KIND_OPTIONS,
     TheoryQuestion,
     TheoryQuestionFactory,
     chord_tones,
@@ -52,6 +55,8 @@ from .theory import (
     parse_staff_note,
     parse_spelled_note,
     scale_tones,
+    spelled_interval_semitones,
+    theoretical_interval,
 )
 
 
@@ -176,12 +181,13 @@ MODE_DETAILS = {
     "arpeggio": ("琶音路径", "从给定起点按音高顺序走完整和弦路径，并记录逐音停顿。", "起点 → 路径"),
     "adaptive": ("自适应复习", "根据历史失误、重复错误和反应时间，动态安排薄弱目标。", "数据 → 复习"),
 }
-THEORY_MODE_NAMES = ["理论·音程", "理论·和弦", "理论·音阶", "理论·调内和弦", "理论·五线谱"]
+THEORY_MODE_NAMES = ["理论·音程", "理论·和弦", "理论·音阶", "理论·调内和弦", "理论·和声进行", "理论·五线谱"]
 THEORY_TOPIC_LABELS = {
     "interval": "音程拼写识别",
     "chord": "和弦构成音",
     "scale": "音阶构成",
     "harmony": "调内和弦功能",
+    "progression": "常见和声进行",
     "staff": "吉他五线谱",
 }
 THEORY_TOPIC_MODES = {
@@ -189,8 +195,27 @@ THEORY_TOPIC_MODES = {
     "chord": "理论·和弦",
     "scale": "理论·音阶",
     "harmony": "理论·调内和弦",
+    "progression": "理论·和声进行",
     "staff": "理论·五线谱",
 }
+STATS_TIME_FILTERS = ("近 1 小时", "近 6 小时", "近 12 小时", "今天", "近 3 天", "近 7 天", "近 14 天", "近 30 天", "全部记录")
+
+
+def _stats_time_scope(label: str, now: datetime | None = None) -> tuple[datetime | None, int]:
+    current = now or datetime.now().astimezone()
+    if current.tzinfo is None:
+        current = current.astimezone()
+    if label == "全部记录":
+        return None, 30
+    if label == "今天":
+        return current.replace(hour=0, minute=0, second=0, microsecond=0), 1
+    hours = {"近 1 小时": 1, "近 6 小时": 6, "近 12 小时": 12}
+    if label in hours:
+        return current - timedelta(hours=hours[label]), 1
+    days = {"近 3 天": 3, "近 7 天": 7, "近 14 天": 14, "近 30 天": 30}
+    selected_days = days.get(label, 7)
+    first_day = (current - timedelta(days=selected_days - 1)).replace(hour=0, minute=0, second=0, microsecond=0)
+    return first_day, selected_days
 
 
 def _theory_session_label(topic: str, difficulty: int, options: dict[str, object] | None = None) -> str:
@@ -201,6 +226,10 @@ def _theory_session_label(topic: str, difficulty: int, options: dict[str, object
         size = "七和弦" if settings.get("chord_size") == "seventh" else "三和弦"
         direction = "和弦 → 功能级" if settings.get("direction") == "chord_to_degree" else "功能级 → 和弦"
         return f"{root} · {scale} · {size} · {direction}"
+    if topic == "progression":
+        root = str(settings.get("root") or "随机主音")
+        direction = "和弦 → 功能级" if settings.get("direction") == "chords_to_function" else "功能级 → 和弦"
+        return f"{root} · 自然大调 · {direction}"
     return THEORY_DIFFICULTIES[topic][difficulty]
 
 try:
@@ -1125,16 +1154,17 @@ def _uses_compact_header(width: int) -> bool:
 
 
 class ActivityChart(tk.Canvas):
-    def __init__(self, parent: tk.Misc, activity: list[tuple[str, int]], **kwargs: object) -> None:
+    def __init__(self, parent: tk.Misc, activity: list[tuple[str, int]], scope_label: str = "近 7 天", **kwargs: object) -> None:
         super().__init__(parent, bg=COLORS["panel"], highlightbackground=COLORS["line"], highlightthickness=1, **kwargs)
         self.activity = activity
+        self.scope_label = scope_label
         self.bind("<Configure>", lambda _event: self.redraw())
 
     def redraw(self) -> None:
         self.delete("all")
         width = _visible_canvas_extent(self.winfo_width(), 280)
         height = _visible_canvas_extent(self.winfo_height(), 180)
-        self.create_text(16, 16, text="7 日训练量", anchor="nw", fill=COLORS["text"], font=(DISPLAY, 12, "bold"))
+        self.create_text(16, 16, text=f"训练量 · {self.scope_label}", anchor="nw", fill=COLORS["text"], font=(DISPLAY, 12, "bold"))
         date_range = ""
         if self.activity:
             first_day = self.activity[0][0][5:].replace("-", "/")
@@ -1166,7 +1196,9 @@ class ActivityChart(tk.Canvas):
                 self.create_rectangle(x - bar_width / 2, top + chart_height - 3, x + bar_width / 2, top + chart_height, fill=COLORS["line"], outline="")
             if value:
                 self.create_text(x, top + chart_height - bar_height - 9, text=str(value), fill=COLORS["text"], font=(MONO, 8, "bold"))
-            self.create_text(x, height - 18, text=day[-2:], fill=COLORS["muted"], font=(MONO, 8))
+            label_step = max(1, math.ceil(len(self.activity) / 7))
+            if index % label_step == 0 or index == len(self.activity) - 1:
+                self.create_text(x, height - 18, text=day[-2:], fill=COLORS["muted"], font=(MONO, 8))
         self.create_line(left, top + chart_height, width - right, top + chart_height, fill=COLORS["line"], width=1)
 
 
@@ -1758,12 +1790,13 @@ class TrainerApplication:
         body = tk.Frame(viewport, bg=COLORS["bg"], padx=34, pady=12)
         body.pack(fill="both", expand=True)
         tk.Label(body, text="纸面知识也需要主动提取", bg=COLORS["bg"], fg=COLORS["text"], font=(DISPLAY, 22, "bold")).pack(anchor="w")
-        tk.Label(body, text="五类题库共享拼写感知判定；错误后继续计时，并写入独立的理论训练统计。", bg=COLORS["bg"], fg=COLORS["muted"], font=(FONT, 10)).pack(anchor="w", pady=(4, 18))
+        tk.Label(body, text="六类题库共享拼写感知判定；错误后继续计时，并写入独立的理论训练统计。", bg=COLORS["bg"], fg=COLORS["muted"], font=(FONT, 10)).pack(anchor="w", pady=(4, 18))
         topics = [
             ("interval", "音程拼写识别", "例：#3 到 7、Gb 到 C 是什么音程？", "同时判断字母级数与半音距离，避免只按等音数半音。"),
             ("chord", "和弦构成音", "例：Fmaj7、Bm7b5 分别由哪些音组成？", "覆盖十二类三/七和弦与正确的升降号拼写。"),
             ("scale", "音阶构成", "例：B 自然大调、D Dorian 包含哪些音？", "覆盖大小调、旋律/和声小调和七种教会调式。"),
             ("harmony", "调内和弦功能", "例：C 自然大调的 IV，或 G7 属于哪一级？", "用功能谱标记练习三和弦、七和弦的正向构成与反向归属。"),
+            ("progression", "常见和声进行", "例：C 调 ii–V–I 对应哪些和弦？", "双向练习 251、4536 与常用流行和声骨架。"),
             ("staff", "吉他五线谱", "从谱面识别音名、八度与可演奏的指板位置。", "按线内音、加线、完整一把位和临时记号逐级扩展。"),
         ]
         cards = tk.Frame(body, bg=COLORS["bg"])
@@ -1791,6 +1824,7 @@ class TrainerApplication:
             "chord": "和弦构成音",
             "scale": "音阶构成",
             "harmony": "调内和弦功能",
+            "progression": "常见和声进行",
             "staff": "吉他五线谱",
         }
         if topic not in labels:
@@ -1824,20 +1858,30 @@ class TrainerApplication:
         harmony_root = tk.StringVar(value="C")
         harmony_size = tk.StringVar(value="三和弦")
         harmony_direction = tk.StringVar(value="功能级 → 和弦")
+        progression_root = tk.StringVar(value="C")
+        progression_direction = tk.StringVar(value="功能级 → 和弦")
         if topic == "harmony":
             form_row("音阶", make_option(card, harmony_scale, list(THEORY_SCALES), width=24), "使用七声音阶逐级三度叠置")
             form_row("训练主音", make_option(card, harmony_root, ["随机主音"] + list(ROOT_SPELLINGS), width=16), "固定一个主音建立调性感，或随机覆盖全部常用调号")
             form_row("和弦规模", make_option(card, harmony_size, ["三和弦", "七和弦"], width=14))
             form_row("训练方向", make_option(card, harmony_direction, ["功能级 → 和弦", "和弦 → 功能级"], width=18), "功能级使用 I、ii、V7、viiø7 等标记")
+        elif topic == "progression":
+            form_row("训练主音", make_option(card, progression_root, ["随机主音"] + list(ROOT_SPELLINGS), width=16), "首版限定自然大调，先建立清楚的调内功能映射")
+            form_row("训练方向", make_option(card, progression_direction, ["功能级 → 和弦", "和弦 → 功能级"], width=18), "覆盖 ii–V–I、IV–V–iii–vi、I–V–vi–IV、I–vi–ii–V")
         else:
             form_row("累计难度", make_option(card, difficulty_value, list(levels.values()), width=30), "高等级包含之前等级的内容")
         form_row("训练题数", make_option(card, count_value, ["5", "10", "20", "30"], width=10))
 
         guide = tk.Frame(body, bg=COLORS["panel_2"], padx=20, pady=16, highlightbackground=COLORS["line_bright"], highlightthickness=1)
         guide.pack(fill="x", pady=14)
-        if topic == "harmony":
+        if topic in ("harmony", "progression"):
             tk.Label(guide, text="训练结构", bg=COLORS["panel_2"], fg=COLORS["accent"], font=(FONT, 10, "bold")).pack(anchor="w")
-            tk.Label(guide, text="正向：看到功能级选择调内和弦；反向：看到和弦选择功能级。升降号按音阶拼写保留。", bg=COLORS["panel_2"], fg=COLORS["text"], font=(FONT, 9), justify="left").pack(anchor="w", pady=2)
+            guide_text = (
+                "正向：依次构建根音、三和弦性质与七音；反向：看到和弦选择功能级。升降号按音阶拼写保留。"
+                if topic == "harmony"
+                else "先把功能级进行映射为实际和弦，再反向识别和弦序列；所有题目限定在自然大调调内和弦。"
+            )
+            tk.Label(guide, text=guide_text, bg=COLORS["panel_2"], fg=COLORS["text"], font=(FONT, 9), wraplength=720, justify="left").pack(anchor="w", pady=2)
         else:
             tk.Label(guide, text="学习顺序", bg=COLORS["panel_2"], fg=COLORS["accent"], font=(FONT, 10, "bold")).pack(anchor="w")
             for level, description in levels.items():
@@ -1848,7 +1892,7 @@ class TrainerApplication:
         styled_button(actions, "返回理论首页", self.show_theory).pack(side="right", padx=6)
 
         def begin() -> None:
-            difficulty = 1 if topic == "harmony" else next(level for level, label in levels.items() if label == difficulty_value.get())
+            difficulty = 1 if topic in ("harmony", "progression") else next(level for level, label in levels.items() if label == difficulty_value.get())
             session_options: dict[str, object] = {}
             if topic == "harmony":
                 session_options = {
@@ -1856,6 +1900,11 @@ class TrainerApplication:
                     "root": None if harmony_root.get() == "随机主音" else harmony_root.get(),
                     "chord_size": "seventh" if harmony_size.get() == "七和弦" else "triad",
                     "direction": "chord_to_degree" if harmony_direction.get().startswith("和弦") else "degree_to_chord",
+                }
+            elif topic == "progression":
+                session_options = {
+                    "root": None if progression_root.get() == "随机主音" else progression_root.get(),
+                    "direction": "chords_to_function" if progression_direction.get().startswith("和弦") else "function_to_chords",
                 }
             self.show_theory_training(topic, difficulty, int(count_value.get()), session_options)
 
@@ -1929,10 +1978,10 @@ class TrainerApplication:
             mode_menu = make_option(controls, mode_var, ["音名（十二音）", "唱名（相对音级）"], width=17)
             mode_menu.grid(row=1, column=0, padx=(0, 12), pady=4)
             tk.Label(controls, text="LOW", bg=COLORS["panel_2"], fg=COLORS["blue"], font=(MONO, 8, "bold")).grid(row=0, column=1, sticky="w")
-            lower_menu = make_option(controls, lower_var, list(TONIC_LABELS), width=10)
+            lower_menu = make_option(controls, lower_var, list(ROOT_SPELLINGS), width=10)
             lower_menu.grid(row=1, column=1, padx=(0, 12), pady=4)
             tk.Label(controls, text="HIGH", bg=COLORS["panel_2"], fg=COLORS["blue"], font=(MONO, 8, "bold")).grid(row=0, column=2, sticky="w")
-            upper_menu = make_option(controls, upper_var, list(TONIC_LABELS), width=10)
+            upper_menu = make_option(controls, upper_var, list(ROOT_SPELLINGS), width=10)
             upper_menu.grid(row=1, column=2, pady=4)
             result = tk.Frame(engine, bg=COLORS["panel_active"], padx=16, pady=9, highlightbackground=COLORS["accent"], highlightthickness=1)
             result.pack(side="right", fill="both")
@@ -1946,16 +1995,22 @@ class TrainerApplication:
                 if changing_mode:
                     return
                 if mode_var.get().startswith("音名"):
-                    lower_pc, upper_pc = TONIC_LABELS[lower_var.get()], TONIC_LABELS[upper_var.get()]
+                    lower_pc = parse_spelled_note(lower_var.get())[2]
+                    upper_pc = parse_spelled_note(upper_var.get())[2]
+                    if lower_var.get() == upper_var.get():
+                        interval_name, semitones = chromatic_interval(lower_pc, upper_pc)
+                    else:
+                        interval_name = theoretical_interval(lower_var.get(), upper_var.get())
+                        semitones = spelled_interval_semitones(lower_var.get(), upper_var.get())
                 else:
                     lower_pc, upper_pc = CHROMATIC_SOLFEGE[lower_var.get()], CHROMATIC_SOLFEGE[upper_var.get()]
-                interval_name, semitones = chromatic_interval(lower_pc, upper_pc)
+                    interval_name, semitones = chromatic_interval(lower_pc, upper_pc)
                 result_title.configure(text=interval_name)
                 result_detail.configure(text=f"{lower_var.get()} → {upper_var.get()}  //  {semitones} 半音")
 
             def change_mode(*_args: object) -> None:
                 nonlocal changing_mode
-                values = list(TONIC_LABELS) if mode_var.get().startswith("音名") else list(CHROMATIC_SOLFEGE)
+                values = list(ROOT_SPELLINGS) if mode_var.get().startswith("音名") else list(CHROMATIC_SOLFEGE)
                 changing_mode = True
                 try:
                     update_option_values(lower_menu, lower_var, values)
@@ -1983,7 +2038,7 @@ class TrainerApplication:
                 tk.Label(chip, text=label, bg=COLORS["panel_2"], fg=COLORS["text"], font=(FONT, 8)).pack()
             note = tk.Label(
                 knowledge,
-                text="拼写规则保留：先数两个字母之间的度数，再判断大/小/纯/增/减。C–F# 是增四度，C–Gb 是减五度；互动计算器按十二音听觉距离显示。",
+                text="音名模式按拼写判断：先数字母度数，再判断大/小/纯/增/减。C–C# 是增一度，C–Db 是小二度；下方半音数另示听觉距离。唱名模式按十二音距离判断。",
                 bg=COLORS["panel"],
                 fg=COLORS["muted"],
                 font=(FONT, 9),
@@ -2258,7 +2313,8 @@ class TrainerApplication:
         self._header(page, "练习首页")
         body = tk.Frame(page, bg=COLORS["bg"], padx=34, pady=2)
         body.pack(fill="both", expand=True)
-        summary = self.store.summary(self.active_user)
+        dashboard_since, dashboard_days = _stats_time_scope("近 7 天")
+        summary = self.store.summary(self.active_user, since=dashboard_since, activity_days=dashboard_days)
         review_candidates = self.store.adaptive_review_candidates(self.active_user)
 
         hero = tk.Frame(body, bg=COLORS["bg"])
@@ -2274,10 +2330,10 @@ class TrainerApplication:
         ).pack(side="right", pady=(7, 0))
 
         stat_values = [
-            ("累计题数", str(summary["total"])),
+            ("近 7 天题数", str(summary["total"])),
             ("首答正确率", f"{summary['first_try_rate']:.0f}%"),
             ("平均反应", f"{summary['average_ms'] / 1000:.2f}s" if summary["total"] else "—"),
-            ("累计错误", str(summary["wrong_total"])),
+            ("近 7 天错误", str(summary["wrong_total"])),
         ]
         make_metric_grid(body, stat_values, value_size=15, padding=7).pack(fill="x", pady=(0, 6))
 
@@ -2288,7 +2344,7 @@ class TrainerApplication:
         if review_candidates:
             focus = review_candidates[0]
             weak_text = f"优先复习：{focus['source_mode']} · {focus['target_label']}  //  {focus['reason']}"
-        activity_counts = [str(count) for _day, count in summary["activity_7d"]]
+        activity_counts = [str(count) for _day, count in summary["activity"]]
         tk.Label(insight, text=weak_text, bg=COLORS["panel_2"], fg=COLORS["accent"], font=(FONT, 8, "bold")).pack(side="left")
         tk.Label(insight, text=f"近 7 日完成：{' · '.join(activity_counts)} 题", bg=COLORS["panel_2"], fg=COLORS["muted"], font=(MONO, 8)).pack(side="right")
 
@@ -2557,14 +2613,16 @@ class TrainerApplication:
         styled_button(buttons, "返回首页", self.show_dashboard).pack(side="right", padx=(8, 0))
         styled_button(buttons, "按原项目再练", lambda: self.show_setup(mode), primary=True).pack(side="right")
 
-    def show_stats(self, mode_filter: str | None = None) -> None:
+    def show_stats(self, mode_filter: str | None = None, time_filter: str = "近 7 天") -> None:
         page = self._new_page()
         self._header(page, "训练数据" if mode_filter is None else f"训练数据 · {mode_filter}")
         viewport, _stats_scroll = self._scrollable_surface(page)
         body = tk.Frame(viewport, bg=COLORS["bg"], padx=24, pady=4)
         body.pack(fill="both", expand=True)
-        summary = self.store.summary(self.active_user, mode_filter)
-        all_attempts = self.store.attempts(self.active_user)
+        since, activity_days = _stats_time_scope(time_filter)
+        summary = self.store.summary(self.active_user, mode_filter, since, activity_days)
+        all_recorded_attempts = self.store.attempts(self.active_user)
+        all_attempts = self.store.attempts(self.active_user, since)
         attempts = [item for item in all_attempts if item.get("mode") == mode_filter] if mode_filter else all_attempts
 
         filter_bar = panel(body, 6, background=COLORS["header"], border_color=COLORS["line"])
@@ -2573,7 +2631,7 @@ class TrainerApplication:
         make_badge(filter_bar, "DATA SCOPE", "primary").pack(side="left", padx=(0, 10))
         filter_value = tk.StringVar(value=mode_filter or "全部训练")
         known_modes = [details[0] for details in MODE_DETAILS.values()]
-        recorded_modes = sorted({str(item.get("mode")) for item in all_attempts if item.get("mode")})
+        recorded_modes = sorted({str(item.get("mode")) for item in all_recorded_attempts if item.get("mode")})
         filter_options = ["全部训练"] + known_modes + THEORY_MODE_NAMES + [
             mode for mode in recorded_modes if mode not in known_modes and mode not in THEORY_MODE_NAMES
         ]
@@ -2582,15 +2640,23 @@ class TrainerApplication:
             filter_value,
             filter_options,
             width=14,
-            command=lambda value: self.show_stats(None if value == "全部训练" else value),
+            command=lambda value: self.show_stats(None if value == "全部训练" else value, time_filter),
         ).pack(side="left")
-        tk.Label(filter_bar, text="所有指标和图表都会随栏目切换", bg=COLORS["header"], fg=COLORS["muted"], font=(FONT, 9)).pack(side="left", padx=12)
+        time_value = tk.StringVar(value=time_filter)
+        make_option(
+            filter_bar,
+            time_value,
+            list(STATS_TIME_FILTERS),
+            width=12,
+            command=lambda value: self.show_stats(mode_filter, value),
+        ).pack(side="left", padx=(10, 0))
+        tk.Label(filter_bar, text="指标与图表同步筛选", bg=COLORS["header"], fg=COLORS["muted"], font=(FONT, 9)).pack(side="left", padx=12)
         make_badge(filter_bar, f"{len(attempts):03d} RECORDS", "neutral").pack(side="right")
         values = [
-            ("累计完成", str(summary["total"])),
+            ("范围内完成", str(summary["total"])),
             ("首答正确率", f"{summary['first_try_rate']:.1f}%"),
             ("平均反应", f"{summary['average_ms'] / 1000:.2f}s" if summary["total"] else "—"),
-            ("累计错误", str(summary["wrong_total"])),
+            ("范围内错误", str(summary["wrong_total"])),
         ]
         make_metric_grid(body, values, value_size=16, padding=8).pack(fill="x", pady=(0, 6))
 
@@ -2598,14 +2664,15 @@ class TrainerApplication:
         toolbar.pack(fill="x", pady=(0, 5))
         tk.Label(toolbar, text="可视化概览", bg=COLORS["bg"], fg=COLORS["text"], font=(DISPLAY, 13, "bold")).pack(side="left")
         tk.Label(toolbar, text="TREND  /  ACTIVITY  /  WEAK TARGETS", bg=COLORS["bg"], fg=COLORS["muted_dark"], font=(MONO, 8)).pack(side="left", padx=12)
-        styled_button(toolbar, "查看作答明细", lambda: self.show_attempt_details(mode_filter), compact=True).pack(side="right")
+        styled_button(toolbar, "查看作答明细", lambda: self.show_attempt_details(mode_filter, time_filter), compact=True).pack(side="right")
 
         chart_row = tk.Frame(body, bg=COLORS["bg"], height=185)
         chart_row.pack(fill="x", pady=(0, 7))
         chart_row.pack_propagate(False)
         trend = ResponseTrendChart(chart_row, attempts, height=185)
         trend.pack(side="left", fill="both", expand=True, padx=(0, 10))
-        activity = ActivityChart(chart_row, summary["activity_7d"], width=330, height=185)
+        activity_scope = "全部记录 · 日图近 30 天" if time_filter == "全部记录" else time_filter
+        activity = ActivityChart(chart_row, summary["activity"], activity_scope, width=330, height=185)
         activity.pack(side="right", fill="y")
 
         heatmap_row = tk.Frame(body, bg=COLORS["bg"], height=320)
@@ -2616,16 +2683,16 @@ class TrainerApplication:
         speed_heatmap = WeakTargetHeatmap(heatmap_row, summary["target_metrics"], "speed", height=320)
         speed_heatmap.pack(side="left", fill="both", expand=True, padx=(5, 0))
 
-    def show_attempt_details(self, mode_filter: str | None = None) -> None:
+    def show_attempt_details(self, mode_filter: str | None = None, time_filter: str = "近 7 天") -> None:
         page = self._new_page()
         self._header(page, "作答明细" if mode_filter is None else f"作答明细 · {mode_filter}")
         body = tk.Frame(page, bg=COLORS["bg"], padx=34, pady=8)
         body.pack(fill="both", expand=True)
         toolbar = tk.Frame(body, bg=COLORS["bg"])
         toolbar.pack(fill="x", pady=(0, 10))
-        tk.Label(toolbar, text="最近 200 条记录", bg=COLORS["bg"], fg=COLORS["text"], font=(DISPLAY, 13, "bold")).pack(side="left")
+        tk.Label(toolbar, text=f"{time_filter} · 最多 200 条记录", bg=COLORS["bg"], fg=COLORS["text"], font=(DISPLAY, 13, "bold")).pack(side="left")
         tk.Label(toolbar, text="可用于追溯具体题目；薄弱判断请优先查看可视化概览。", bg=COLORS["bg"], fg=COLORS["muted"], font=(FONT, 9)).pack(side="left", padx=14)
-        styled_button(toolbar, "返回可视化", lambda: self.show_stats(mode_filter), primary=True).pack(side="right")
+        styled_button(toolbar, "返回可视化", lambda: self.show_stats(mode_filter, time_filter), primary=True, compact=True).pack(side="right")
 
         recent = panel(body, 18, border_color=COLORS["line_bright"])
         recent.pack(fill="both", expand=True)
@@ -2655,7 +2722,8 @@ class TrainerApplication:
         for key, label, width in headings:
             tree.heading(key, text=label)
             tree.column(key, width=width, anchor="w", stretch=key == "answer")
-        attempts = self.store.attempts(self.active_user)
+        since, _activity_days = _stats_time_scope(time_filter)
+        attempts = self.store.attempts(self.active_user, since)
         if mode_filter:
             attempts = [item for item in attempts if item.get("mode") == mode_filter]
         for item in reversed(attempts[-200:]):
@@ -2751,6 +2819,7 @@ class TheoryTrainingView:
         self.wrong_total = 0
         self.response_values: list[int] = []
         self.current_wrong: list[str] = []
+        self.harmony_selection: dict[str, str] = {}
         self.locked = False
         self.ended = False
 
@@ -2803,6 +2872,12 @@ class TheoryTrainingView:
                 str(self.session_options.get("direction", "degree_to_chord")),
                 str(root_value) if root_value else None,
             )
+        if self.topic == "progression":
+            root_value = self.session_options.get("root")
+            return self.factory.progression_question(
+                str(self.session_options.get("direction", "function_to_chords")),
+                str(root_value) if root_value else None,
+            )
         return self.factory.staff_question(self.difficulty)
 
     def _next_question(self) -> None:
@@ -2814,6 +2889,7 @@ class TheoryTrainingView:
         self.question = self._generate()
         self.question_started = time.monotonic()
         self.current_wrong = []
+        self.harmony_selection = {}
         self.locked = False
         assert self.prompt_label is not None and self.status_label is not None and self.options_frame is not None
         self.prompt_label.configure(text=self.question.prompt)
@@ -2824,6 +2900,9 @@ class TheoryTrainingView:
             self.progress_label.configure(text=f"{self.completed:02d} / {self.question_count:02d}  //  {_theory_session_label(self.topic, self.difficulty, self.session_options)}")
         for child in self.options_frame.winfo_children():
             child.destroy()
+        if self.question.metadata.get("response_mode") == "harmony_builder":
+            self._render_harmony_builder()
+            return
         columns = 2 if len(self.question.options) <= 4 else 3
         rows = (len(self.question.options) + columns - 1) // columns
         for column in range(columns):
@@ -2834,6 +2913,68 @@ class TheoryTrainingView:
             button = styled_button(self.options_frame, option, lambda selected=option: self._answer(selected))
             button.configure(font=(FONT, 10 if columns == 3 else 11, "bold"), wraplength=270 if columns == 3 else 430, justify="center", padx=10, pady=11 if columns == 3 else 13)
             button.grid(row=index // columns, column=index % columns, sticky="nsew", padx=5, pady=5)
+
+    def _render_harmony_builder(self) -> None:
+        if self.question is None or self.options_frame is None:
+            return
+        for child in self.options_frame.winfo_children():
+            child.destroy()
+        groups: list[tuple[str, str, tuple[str, ...]]] = [
+            ("root", "01  根音区", tuple(str(value) for value in self.question.metadata["root_options"])),
+            ("triad", "02  三和弦区", TRIAD_QUALITY_OPTIONS),
+        ]
+        if self.question.metadata.get("chord_size") == "seventh":
+            groups.append(("seventh", "03  七音区", SEVENTH_KIND_OPTIONS))
+        selected_parts = [self.harmony_selection.get(key, "—") for key, _label, _values in groups]
+        display = tk.Label(
+            self.options_frame,
+            text=f"YOUR CHORD  //  {'  +  '.join(selected_parts)}",
+            bg=COLORS["panel_active"],
+            fg=COLORS["accent"],
+            font=(MONO, 10, "bold"),
+            padx=14,
+            pady=6,
+        )
+        display.pack(fill="x", pady=(0, 8))
+        group_row = tk.Frame(self.options_frame, bg=COLORS["bg"])
+        group_row.pack(fill="both", expand=True)
+        for column, (key, label, values) in enumerate(groups):
+            group_row.grid_columnconfigure(column, weight=1, uniform="harmony_builder")
+            group = panel(group_row, 8, border_color=COLORS["line_bright"])
+            group.grid(row=0, column=column, sticky="nsew", padx=5)
+            tk.Label(group, text=label, bg=COLORS["panel"], fg=COLORS["blue"], font=(MONO, 9, "bold")).pack(anchor="w", pady=(0, 4))
+            choices = tk.Frame(group, bg=COLORS["panel"])
+            choices.pack(fill="both", expand=True)
+            for choice_column in range(2):
+                choices.grid_columnconfigure(choice_column, weight=1, uniform=f"harmony_{key}")
+            for index, value in enumerate(values):
+                selected = self.harmony_selection.get(key) == value
+                button = styled_button(choices, value, lambda part=key, choice=value: self._select_harmony_part(part, choice), selected=selected, compact=True)
+                button.configure(font=(FONT, 8, "bold"), wraplength=100, justify="center", padx=4, pady=2)
+                button.grid(row=index // 2, column=index % 2, sticky="nsew", padx=2, pady=1)
+
+    def _select_harmony_part(self, part: str, value: str) -> None:
+        if self.locked or self.question is None:
+            return
+        order = ["root", "triad"]
+        if self.question.metadata.get("chord_size") == "seventh":
+            order.append("seventh")
+        selected_index = order.index(part)
+        missing_prior = next((key for key in order[:selected_index] if key not in self.harmony_selection), None)
+        if missing_prior is not None:
+            labels = {"root": "根音", "triad": "三和弦性质", "seventh": "七音类型"}
+            if self.status_label is not None:
+                self.status_label.configure(text=f"ORDER  //  请先选择{labels[missing_prior]}", fg=COLORS["accent"])
+            return
+        self.harmony_selection[part] = value
+        for later_part in order[selected_index + 1:]:
+            self.harmony_selection.pop(later_part, None)
+        if all(key in self.harmony_selection for key in order):
+            assembled = " · ".join(self.harmony_selection[key] for key in order)
+            self._answer(assembled)
+            if not self.locked:
+                self.harmony_selection = {}
+        self._render_harmony_builder()
 
     def _answer(self, selected: str) -> None:
         if self.locked or self.question is None or self.status_label is None:

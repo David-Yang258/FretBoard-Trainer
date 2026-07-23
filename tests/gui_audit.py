@@ -250,6 +250,18 @@ def _live_harmony_forward(app: TrainerApplication) -> TheoryTrainingView:
     return session
 
 
+def _live_progression(app: TrainerApplication) -> TheoryTrainingView:
+    session = TheoryTrainingView(
+        app,
+        "progression",
+        1,
+        10,
+        {"root": "C", "direction": "function_to_chords"},
+    )
+    session.mount()
+    return session
+
+
 def _contact_sheet(snapshots: list[tuple[str, Image.Image]], destination: Path) -> None:
     columns = 3
     thumb_width, thumb_height = 440, 300
@@ -273,7 +285,9 @@ def run_audit(output: Path) -> int:
     snapshots: list[tuple[str, Image.Image]] = []
     failures: list[str] = []
     _enable_high_dpi()
-    with tempfile.TemporaryDirectory(prefix="fretboard-ui-audit-") as temporary:
+    runtime_root = REPO_ROOT / ".tmp_ui_runtime"
+    runtime_root.mkdir(exist_ok=True)
+    with tempfile.TemporaryDirectory(prefix="fretboard-ui-audit-", dir=runtime_root) as temporary:
         store = ProfileStore(Path(temporary) / "profiles.json")
         store.ensure_user("UI Audit")
         root = tk.Tk()
@@ -294,6 +308,7 @@ def run_audit(output: Path) -> int:
                 ("theory_setup", "理论设置", lambda: app.show_theory_setup("interval")),
                 ("harmony_setup", "调内和弦设置", lambda: app.show_theory_setup("harmony")),
                 ("harmony_setup_bottom", "调内和弦设置底部", lambda: _open_theory_setup_bottom(app, "harmony")),
+                ("progression_setup", "和声进行设置", lambda: app.show_theory_setup("progression")),
                 ("staff_setup", "五线谱设置", lambda: app.show_theory_setup("staff")),
                 ("training_setup", "和弦训练设置", lambda: app.show_setup("chord")),
                 ("training_setup_bottom", "和弦训练设置底部", lambda: _open_training_setup_bottom(app)),
@@ -350,6 +365,14 @@ def run_audit(output: Path) -> int:
             failures.extend(f"live_harmony_forward@980x680: {issue}" for issue in _layout_issues(root))
             filename = output / "live-harmony-forward-980x680.png"
             snapshots.append(("调内和弦正向训练  980x680", _capture(root, filename)))
+            active_session.ended = True
+            active_session = None
+
+            active_session = _live_progression(app)
+            root.update_idletasks()
+            failures.extend(f"live_progression@980x680: {issue}" for issue in _layout_issues(root))
+            filename = output / "live-progression-980x680.png"
+            snapshots.append(("和声进行训练  980x680", _capture(root, filename)))
             active_session.ended = True
             active_session = None
 

@@ -206,9 +206,23 @@ class ProfileStore:
             del attempts[:-20_000]
         self.save()
 
-    def attempts(self, username: str) -> list[dict[str, Any]]:
+    def attempts(self, username: str, since: datetime | None = None) -> list[dict[str, Any]]:
         user = self.data["users"].get(username, {})
-        return list(user.get("attempts", []))
+        attempts = list(user.get("attempts", []))
+        if since is None:
+            return attempts
+        since_value = since if since.tzinfo is not None else since.replace(tzinfo=timezone.utc)
+        filtered: list[dict[str, Any]] = []
+        for attempt in attempts:
+            try:
+                completed = datetime.fromisoformat(str(attempt.get("completed_at")))
+                if completed.tzinfo is None:
+                    completed = completed.replace(tzinfo=timezone.utc)
+            except (TypeError, ValueError):
+                continue
+            if completed >= since_value:
+                filtered.append(attempt)
+        return filtered
 
     def settings(self, username: str) -> dict[str, Any]:
         user = self.data["users"].get(username, {})
@@ -230,8 +244,14 @@ class ProfileStore:
     ) -> list[dict[str, Any]]:
         return build_adaptive_review_candidates(self.attempts(username), source_mode)
 
-    def summary(self, username: str, mode: str | None = None) -> dict[str, Any]:
-        all_attempts = self.attempts(username)
+    def summary(
+        self,
+        username: str,
+        mode: str | None = None,
+        since: datetime | None = None,
+        activity_days: int = 7,
+    ) -> dict[str, Any]:
+        all_attempts = self.attempts(username, since)
         attempts = [item for item in all_attempts if item.get("mode") == mode] if mode else all_attempts
         total = len(attempts)
         first_try = sum(bool(item.get("first_try_correct")) for item in attempts)
@@ -275,7 +295,8 @@ class ProfileStore:
             stats["wrong"] += int(item.get("wrong_count", 0))
             stats["response_total_ms"] += int(item.get("response_ms", 0))
         today = datetime.now().astimezone().date()
-        activity_map = {today - timedelta(days=offset): 0 for offset in range(6, -1, -1)}
+        activity_days = min(max(activity_days, 1), 30)
+        activity_map = {today - timedelta(days=offset): 0 for offset in range(activity_days - 1, -1, -1)}
         for item in attempts:
             try:
                 completed = datetime.fromisoformat(str(item.get("completed_at"))).astimezone().date()
@@ -292,5 +313,7 @@ class ProfileStore:
             "target_heatmap": target_heatmap[:12],
             "target_metrics": list(target_stats.items()),
             "mode_stats": mode_stats,
+            "activity": [(day.isoformat(), count) for day, count in activity_map.items()],
+            # Kept for profile/report integrations written before time filtering.
             "activity_7d": [(day.isoformat(), count) for day, count in activity_map.items()],
         }

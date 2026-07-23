@@ -19,6 +19,7 @@ from fretboard_trainer.app import (
     _heatmap_columns,
     _apply_color_theme,
     _theme_brand,
+    _stats_time_scope,
     _uses_compact_header,
     _visible_canvas_extent,
 )
@@ -127,6 +128,15 @@ class ResponsiveGeometryTests(unittest.TestCase):
         self.assertEqual(_fret_from_boundaries(boundaries, 103.0, 0), 0)
         self.assertEqual(_fret_from_boundaries(boundaries, 703.0, 0), 12)
 
+    def test_stats_time_scope_uses_recent_seven_days_by_default(self) -> None:
+        from datetime import datetime, timezone
+
+        now = datetime(2026, 7, 24, 12, tzinfo=timezone.utc)
+        since, days = _stats_time_scope("近 7 天", now)
+        self.assertEqual(since, datetime(2026, 7, 18, tzinfo=timezone.utc))
+        self.assertEqual(days, 7)
+        self.assertEqual(_stats_time_scope("全部记录", now), (None, 30))
+
 
 class AdaptivePromptTests(unittest.TestCase):
     def test_review_context_keeps_original_tonic_hint_without_revealing_target(self) -> None:
@@ -218,7 +228,7 @@ class ScrollRoutingTests(unittest.TestCase):
 
 class FretNoteRotationTests(unittest.TestCase):
     def test_reviewed_notes_have_unique_copy_and_complete_source_metadata(self) -> None:
-        self.assertEqual(len(FRET_NOTE_ITEMS), 20)
+        self.assertEqual(len(FRET_NOTE_ITEMS), 32)
         self.assertEqual(len(SOURCED_FRET_NOTES), 14)
         self.assertEqual(len({item.text for item in FRET_NOTE_ITEMS}), len(FRET_NOTE_ITEMS))
         self.assertTrue(all(len(item.text) <= 52 for item in FRET_NOTE_ITEMS))

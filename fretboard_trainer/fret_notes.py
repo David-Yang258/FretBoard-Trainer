@@ -145,6 +145,66 @@ FRET_NOTE_ITEMS = (
         "https://en.wikipedia.org/wiki/Les_Paul",
         "导言：列出 overdubbing、tape delay、phasing 与 multitrack recording。",
     ),
+    FretNote(
+        "把今天最慢的一个转换练准，胜过把整段模糊地弹十遍。",
+        "原创练习札记",
+        _ORIGINAL_SOURCE,
+    ),
+    FretNote(
+        "指板上的同一音名每升高 12 品，实际音高升高一个八度。",
+        "基础乐理",
+        _ORIGINAL_SOURCE,
+    ),
+    FretNote(
+        "标准调弦相邻弦多为纯四度，唯有 G 弦到 B 弦是大三度。",
+        "基础乐理",
+        _ORIGINAL_SOURCE,
+    ),
+    FretNote(
+        "A4 的常用标准音高为 440 Hz；其他 A 音随八度成倍变化。",
+        "基础乐理",
+        _ORIGINAL_SOURCE,
+    ),
+    FretNote(
+        "十二平均律中，相邻品位之间的音高距离都是一个半音。",
+        "基础乐理",
+        _ORIGINAL_SOURCE,
+    ),
+    FretNote(
+        "大三和弦的骨架是根音、大三度和纯五度。",
+        "基础乐理",
+        _ORIGINAL_SOURCE,
+    ),
+    FretNote(
+        "属七和弦里的小七度，会让它比大七和弦更想向前解决。",
+        "基础乐理",
+        _ORIGINAL_SOURCE,
+    ),
+    FretNote(
+        "练习前先说出目标音，再落指，能把手指动作和音名绑定。",
+        "原创练习札记",
+        _ORIGINAL_SOURCE,
+    ),
+    FretNote(
+        "连续答错时缩小品位范围，正确率稳定后再扩回整段指板。",
+        "原创练习札记",
+        _ORIGINAL_SOURCE,
+    ),
+    FretNote(
+        "把节拍器降到能听清每个音的速度，慢速才真正可控。",
+        "原创练习札记",
+        _ORIGINAL_SOURCE,
+    ),
+    FretNote(
+        "一次只修正一个薄弱点，注意力比练习时长更稀缺。",
+        "原创练习札记",
+        _ORIGINAL_SOURCE,
+    ),
+    FretNote(
+        "音程既看半音数，也看字母距离；C# 与 Db 并不总能互换。",
+        "基础乐理",
+        _ORIGINAL_SOURCE,
+    ),
 )
 
 PRACTICE_NOTES = tuple(item.text for item in FRET_NOTE_ITEMS)

@@ -18,7 +18,7 @@ NATURAL_PITCH = {"C": 0, "D": 2, "E": 4, "F": 5, "G": 7, "A": 9, "B": 11}
 ACCIDENTAL_VALUE = {"bb": -2, "b": -1, "": 0, "#": 1, "##": 2}
 VALUE_ACCIDENTAL = {0: "", 1: "#", 2: "##", 11: "b", 10: "bb"}
 MAJOR_DEGREE_PITCHES = (0, 2, 4, 5, 7, 9, 11)
-INTERVAL_NUMBERS = ("一度", "二度", "三度", "四度", "五度", "六度", "七度")
+INTERVAL_NUMBERS = ("一度", "二度", "三度", "四度", "五度", "六度", "七度", "八度")
 
 ROOT_SPELLINGS = ("C", "C#", "Db", "D", "Eb", "E", "F", "F#", "Gb", "G", "Ab", "A", "Bb", "B")
 
@@ -62,6 +62,9 @@ THEORY_DIFFICULTIES: dict[str, dict[int, str]] = {
     },
     "harmony": {
         1: "自定义 · 调内和弦功能",
+    },
+    "progression": {
+        1: "自定义 · 自然大调常见和声进行",
     },
     "staff": {
         1: "一级 · 线内自然音",
@@ -128,6 +131,14 @@ THEORY_SCALE_FORMULAS: dict[str, tuple[str, ...]] = {
 }
 
 ROMAN_DEGREES = ("I", "II", "III", "IV", "V", "VI", "VII")
+TRIAD_QUALITY_OPTIONS = ("大三和弦", "小三和弦", "增三和弦", "减三和弦")
+SEVENTH_KIND_OPTIONS = ("大七音", "小七音", "减七音")
+PROGRESSION_PATTERNS: dict[str, tuple[int, ...]] = {
+    "ii–V–I": (2, 5, 1),
+    "IV–V–iii–vi": (4, 5, 3, 6),
+    "I–V–vi–IV": (1, 5, 6, 4),
+    "I–vi–ii–V": (1, 6, 2, 5),
+}
 STAFF_RANGES: dict[int, tuple[int, int, bool]] = {
     # Guitar music is written one octave above its sounding pitch.
     1: (64, 77, False),  # E4-F5, entirely inside the treble staff.
@@ -183,17 +194,30 @@ def spell_pitch(letter: str, pitch_class: int) -> str:
     return letter + VALUE_ACCIDENTAL[difference]
 
 
+def spelled_interval_semitones(first: str, second: str) -> int:
+    """Return the ascending semitone span implied by two note spellings."""
+    first_letter, _first_accidental, first_pitch = parse_spelled_note(first)
+    second_letter, _second_accidental, second_pitch = parse_spelled_note(second)
+    first_index, second_index = LETTERS.index(first_letter), LETTERS.index(second_letter)
+    raw_semitones = second_pitch - first_pitch
+    crosses_octave = second_index < first_index or (second_index == first_index and raw_semitones < 0)
+    return raw_semitones + (12 if crosses_octave else 0)
+
+
 def theoretical_interval(first: str, second: str) -> str:
     first_letter, _first_accidental, first_pitch = parse_spelled_note(first)
     second_letter, _second_accidental, second_pitch = parse_spelled_note(second)
-    number = (LETTERS.index(second_letter) - LETTERS.index(first_letter)) % 7 + 1
-    semitones = (second_pitch - first_pitch) % 12
-    major_or_perfect = (0, 2, 4, 5, 7, 9, 11)[number - 1]
+    first_index, second_index = LETTERS.index(first_letter), LETTERS.index(second_letter)
+    raw_semitones = second_pitch - first_pitch
+    crosses_octave = second_index < first_index or (second_index == first_index and raw_semitones < 0)
+    number = 8 if second_index == first_index and crosses_octave else (second_index - first_index) % 7 + 1
+    semitones = spelled_interval_semitones(first, second)
+    major_or_perfect = (0, 2, 4, 5, 7, 9, 11, 12)[number - 1]
     difference = semitones - major_or_perfect
-    if number in (1, 4, 5):
-        qualities = {-1: "减", 0: "纯", 1: "增"}
+    if number in (1, 4, 5, 8):
+        qualities = {-2: "重减", -1: "减", 0: "纯", 1: "增", 2: "重增"}
     else:
-        qualities = {-2: "减", -1: "小", 0: "大", 1: "增"}
+        qualities = {-3: "重减", -2: "减", -1: "小", 0: "大", 1: "增", 2: "重增"}
     if difference not in qualities:
         raise ValueError("unsupported theoretical interval")
     return qualities[difference] + INTERVAL_NUMBERS[number - 1]
@@ -291,6 +315,26 @@ def diatonic_chords(root: str, scale_name: str, chord_size: str = "triad") -> tu
             )
         )
     return tuple(results)
+
+
+def harmony_answer_parts(chord: DiatonicChord) -> tuple[str, str, str]:
+    """Return the independently recalled parts of a tertian chord."""
+    chord_root_pitch = parse_spelled_note(chord.root)[2]
+    triad_intervals = tuple(
+        (parse_spelled_note(tone)[2] - chord_root_pitch) % 12
+        for tone in chord.tones[:3]
+    )
+    triad_quality = {
+        (0, 4, 7): "大三和弦",
+        (0, 3, 7): "小三和弦",
+        (0, 4, 8): "增三和弦",
+        (0, 3, 6): "减三和弦",
+    }[triad_intervals]
+    seventh_kind = ""
+    if len(chord.tones) == 4:
+        seventh_interval = (parse_spelled_note(chord.tones[3])[2] - chord_root_pitch) % 12
+        seventh_kind = {11: "大七音", 10: "小七音", 9: "减七音"}[seventh_interval]
+    return chord.root, triad_quality, seventh_kind
 
 
 def parse_staff_note(note: str) -> tuple[str, str, int, int]:
@@ -454,10 +498,15 @@ class TheoryQuestionFactory:
         size_label = "三和弦" if chord_size == "triad" else "七和弦"
         tones = " · ".join(chord.tones)
         if direction == "degree_to_chord":
-            answer = f"{chord.symbol}（{chord.quality_name}）"
-            options = [f"{item.symbol}（{item.quality_name}）" for item in chords]
-            prompt = f"{selected_root} {scale_name}：{chord.function} 级{size_label}是什么？"
+            answer_root, answer_triad_quality, answer_seventh_kind = harmony_answer_parts(chord)
+            answer_parts = [answer_root, answer_triad_quality]
+            if answer_seventh_kind:
+                answer_parts.append(answer_seventh_kind)
+            answer = " · ".join(answer_parts)
+            options = ()
+            prompt = f"{selected_root} {scale_name}：{ROMAN_DEGREES[chord.degree - 1]} 级{size_label}是什么？"
         else:
+            answer_root, answer_triad_quality, answer_seventh_kind = harmony_answer_parts(chord)
             answer = chord.function
             options = [item.function for item in chords]
             prompt = f"{chord.symbol} 是 {selected_root} {scale_name}的哪个{size_label}功能级？"
@@ -477,6 +526,61 @@ class TheoryQuestionFactory:
                 "function": chord.function,
                 "chord": chord.symbol,
                 "quality": chord.quality_name,
+                "response_mode": "harmony_builder" if direction == "degree_to_chord" else "single_choice",
+                "root_options": [item.root for item in chords],
+                "answer_root": answer_root,
+                "answer_triad_quality": answer_triad_quality,
+                "answer_seventh_kind": answer_seventh_kind,
+            },
+        )
+
+    def progression_question(
+        self,
+        direction: str = "function_to_chords",
+        root: str | None = None,
+    ) -> TheoryQuestion:
+        if direction not in ("function_to_chords", "chords_to_function"):
+            raise ValueError("unknown progression direction")
+        while True:
+            selected_root = root or self.rng.choice(ROOT_SPELLINGS)
+            try:
+                chords = diatonic_chords(selected_root, "自然大调", "triad")
+                break
+            except ValueError:
+                if root is not None:
+                    raise
+        progression_name = self.rng.choice(tuple(PROGRESSION_PATTERNS))
+
+        def chord_sequence(name: str) -> str:
+            return " – ".join(chords[degree - 1].symbol for degree in PROGRESSION_PATTERNS[name])
+
+        sequence = chord_sequence(progression_name)
+        if direction == "function_to_chords":
+            prompt = f"{selected_root} 自然大调：{progression_name} 对应哪些和弦？"
+            answer = sequence
+            options = [chord_sequence(name) for name in PROGRESSION_PATTERNS]
+            target = f"{selected_root} · {progression_name}"
+        else:
+            prompt = f"{selected_root} 自然大调：{sequence} 是哪种功能级进行？"
+            answer = progression_name
+            options = list(PROGRESSION_PATTERNS)
+            target = f"{selected_root} · {sequence}"
+        self.rng.shuffle(options)
+        functions = " – ".join(chords[degree - 1].function for degree in PROGRESSION_PATTERNS[progression_name])
+        return TheoryQuestion(
+            topic="理论·和声进行",
+            prompt=prompt,
+            answer=answer,
+            options=tuple(options),
+            target_label=target,
+            explanation=f"{progression_name} 在 {selected_root} 自然大调中为 {sequence}；调内功能标记为 {functions}。",
+            metadata={
+                "root": selected_root,
+                "scale": "自然大调",
+                "direction": direction,
+                "progression": progression_name,
+                "degrees": list(PROGRESSION_PATTERNS[progression_name]),
+                "chords": sequence,
             },
         )
 

@@ -98,6 +98,28 @@ class ProfileStoreTests(unittest.TestCase):
             self.assertEqual(filtered["first_try_rate"], 100)
             self.assertEqual(filtered["target_metrics"][0][0], "D")
 
+    def test_attempt_time_filter_includes_boundary_and_excludes_legacy_records(self) -> None:
+        with tempfile.TemporaryDirectory() as folder:
+            path = Path(folder) / "profiles.json"
+            store = ProfileStore(path)
+            username = store.ensure_user("Recent")
+            attempts = store.data["users"][username]["attempts"]
+            attempts.extend(
+                [
+                    {"mode": "认音", "completed_at": "2026-07-24T04:00:00+00:00", "response_ms": 900},
+                    {"mode": "认音", "completed_at": "2026-07-24T03:59:59+00:00", "response_ms": 1200},
+                    {"mode": "认音", "response_ms": 1500},
+                ]
+            )
+            since = datetime(2026, 7, 24, 4, tzinfo=timezone.utc)
+
+            recent = store.attempts(username, since)
+
+            self.assertEqual(len(recent), 1)
+            self.assertEqual(recent[0]["response_ms"], 900)
+            self.assertEqual(store.summary(username, since=since)["total"], 1)
+            self.assertEqual(store.summary(username)["total"], 3)
+
     def test_json_is_utf8_and_human_readable(self) -> None:
         with tempfile.TemporaryDirectory() as folder:
             path = Path(folder) / "profiles.json"

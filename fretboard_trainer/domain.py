@@ -748,15 +748,30 @@ class QuestionFactory:
         }
         direction_label = direction_labels[direction]
         path_style_label = "扫拨" if path_style == "sweep" else "CAGED"
+        shape_label = shape_name.split(" +", 1)[0]
+        root_strings = "/".join(
+            str(string_number)
+            for string_number in STRING_NUMBERS
+            if any(
+                position.display_string == string_number
+                and pitch_class_at(position) == root_pitch_class
+                for position in ascending_path
+            )
+        )
+        path_identity = (
+            f"{path_style_label} · {shape_label} · 根音弦 {root_strings}"
+            if path_style == "caged"
+            else path_style_label
+        )
         return Question(
             mode="琶音路径",
             subtype=f"{path_style_label} · {direction_label}",
             task="path",
-            prompt=f"{symbol}（{quality_name}）：从 S 起点开始，完成{path_style_label}{direction_label}琶音",
-            answer_label=f"{symbol} {path_style_label}{direction_label}路径",
+            prompt=f"{symbol}（{quality_name}）· {path_identity}：从 S 起点开始，完成{direction_label}琶音",
+            answer_label=f"{symbol} {path_identity} {direction_label}路径",
             path_positions=path,
             markers=(Marker(path[0], "S"),),
-            target_label=f"{symbol} {path_style_label}{direction_label}",
+            target_label=f"{symbol} {path_identity} {direction_label}",
             metadata={
                 "chord": symbol,
                 "root_pitch_class": root_pitch_class,
@@ -765,6 +780,8 @@ class QuestionFactory:
                 "path_style": path_style,
                 "accidental_mode": accidental_mode,
                 "reference_shape": shape_name,
+                "reference_shape_label": shape_label,
+                "root_strings": root_strings,
                 "path": [position.label() for position in path],
                 "path_midi": [midi_at(position) for position in path],
             },
