@@ -138,6 +138,17 @@ class QuestionFactoryTests(unittest.TestCase):
         self.assertTrue(all(marker.label == "" for marker in identify.markers if marker.role == "hint"))
         self.assertEqual(identify.markers[-1].label, "?")
         self.assertTrue(identify.metadata["reference_shape"])
+        self.assertEqual(
+            tuple(choice.label for choice in identify.options),
+            ("根音 · F", "大三音 · A", "纯五音 · C"),
+        )
+        c_major = self.factory.chord_training(
+            self.strings, 0, 12, 0, "大三和弦", "identify", "none", "flat"
+        )
+        self.assertEqual(
+            tuple(choice.label for choice in c_major.options),
+            ("根音 · C", "大三音 · E", "纯五音 · G"),
+        )
 
         locate = self.factory.chord_training(
             self.strings, 0, 12, 5, "大三和弦", "locate", "shape", "sharp"
@@ -215,6 +226,15 @@ class QuestionFactoryTests(unittest.TestCase):
                 path = question.path_positions
                 pitches = [midi_at(position) for position in path]
                 self.assertEqual(pitches, sorted(pitches))
+                offsets = [
+                    (pitch_class_at(position) - root_pitch_class) % 12
+                    for position in path
+                ]
+                expected_cycle = [
+                    quality.intervals[index % len(quality.intervals)]
+                    for index in range(len(path))
+                ]
+                self.assertEqual(offsets, expected_cycle)
                 counts = {
                     string: sum(position.string == string for position in path)
                     for string in {position.string for position in path}
@@ -222,7 +242,9 @@ class QuestionFactoryTests(unittest.TestCase):
                 self.assertTrue(all(count in (1, 2) for count in counts.values()))
                 self.assertIn(2, counts.values())
                 used_strings = sorted(counts)
-                self.assertEqual(used_strings, list(range(used_strings[0], used_strings[-1] + 1)))
+                self.assertEqual(used_strings, self.strings)
+                self.assertEqual(path[0].string, 0)
+                self.assertEqual(path[-1].string, 5)
                 covered = {
                     (pitch_class_at(position) - root_pitch_class) % 12
                     for position in path
@@ -243,6 +265,11 @@ class QuestionFactoryTests(unittest.TestCase):
                 midpoint = len(pitches) // 2
                 self.assertEqual(pitches[: midpoint + 1], sorted(pitches[: midpoint + 1]))
                 self.assertEqual(pitches[midpoint:], sorted(pitches[midpoint:], reverse=True))
+
+        with self.assertRaisesRegex(ValueError, "连续选择到 1 弦"):
+            self.factory.arpeggio_path(
+                [0, 1, 2, 3, 4], 0, 15, 0, "大三和弦", "ascending", "flat", "sweep"
+            )
 
     def test_adaptive_target_filters_generate_requested_concepts(self) -> None:
         selection = self.factory.note_selection(self.strings, 0, 12, "flat", "note", 0, 0, 0)

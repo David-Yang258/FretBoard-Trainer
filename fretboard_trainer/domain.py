@@ -626,11 +626,13 @@ class QuestionFactory:
             seed = self.rng.choice(candidates)
         offset = (pitch_class_at(seed) - root_pitch_class) % 12
         role = chord_role_name(offset)
+        tone_name = note_name(root_pitch_class + offset, style)
         metadata = {
             "chord": symbol,
             "root_pitch_class": root_pitch_class,
             "quality": quality_name,
             "role_offset": offset,
+            "tone_name": tone_name,
             "hint_mode": hint_mode,
             "reference_shape": reference_shape,
             "direction": direction,
@@ -638,7 +640,10 @@ class QuestionFactory:
         }
         if direction == "identify":
             options = tuple(
-                Choice(f"interval:{interval}", chord_role_name(interval))
+                Choice(
+                    f"interval:{interval}",
+                    f"{chord_role_name(interval)} · {note_name(root_pitch_class + interval, style)}",
+                )
                 for interval in quality.intervals
             )
             return Question(
@@ -646,11 +651,11 @@ class QuestionFactory:
                 subtype="内音识别",
                 task="choice",
                 prompt=f"{symbol}（{quality_name}）：问号位置是什么和弦内音？",
-                answer_label=role,
+                answer_label=f"{role} · {tone_name}",
                 correct_choice_key=f"interval:{offset}",
                 options=options,
                 markers=tuple(hint_markers) + (Marker(seed, "?"),),
-                target_label=f"{symbol} {role}",
+                target_label=f"{symbol} {role} · {tone_name}",
                 metadata={**metadata, "position": seed.label()},
             )
 
@@ -710,6 +715,13 @@ class QuestionFactory:
                 if set(quality.intervals).issubset(covered):
                     candidates.append((shape_name, ordered))
         else:
+            ordered_strings = sorted(selected_strings)
+            if (
+                len(ordered_strings) < 3
+                or ordered_strings[-1] != 5
+                or ordered_strings != list(range(ordered_strings[0], 6))
+            ):
+                raise ValueError("扫拨路径需至少选择连续三根琴弦，并连续选择到 1 弦")
             candidates = self._sweep_arpeggio_candidates(
                 selected_strings,
                 fret_start,
@@ -718,7 +730,7 @@ class QuestionFactory:
                 quality.intervals,
             )
         if not candidates:
-            style_hint = "扫拨路径至少需要连续三根弦，且其中一根弦包含两个音" if path_style == "sweep" else "CAGED 路径需要完整参考指型"
+            style_hint = "扫拨路径需从根音起步、连续选择到 1 弦，并保持每弦一至两个音" if path_style == "sweep" else "CAGED 路径需要完整参考指型"
             raise ValueError(f"当前琴弦/品位范围内没有可完整演奏的琶音路径；{style_hint}")
 
         shape_name, ascending_path = self.rng.choice(candidates)
@@ -766,68 +778,65 @@ class QuestionFactory:
         root_pitch_class: int,
         intervals: tuple[int, ...],
     ) -> list[tuple[str, tuple[Position, ...]]]:
-        """Find compact low-to-high paths with one or two notes per string."""
+        """Find root-first sweep paths that cycle through every chord tone."""
         ordered_strings = sorted(selected_strings)
-        runs: list[list[int]] = []
-        current: list[int] = []
-        for string in ordered_strings:
-            if current and string != current[-1] + 1:
-                if len(current) >= 3:
-                    runs.append(current)
-                current = []
-            current.append(string)
-        if len(current) >= 3:
-            runs.append(current)
-
         required = set(intervals)
         results: list[tuple[str, tuple[Position, ...]]] = []
-        for run in runs:
-            for first in range(len(run) - 2):
-                for last in range(first + 3, len(run) + 1):
-                    string_group = run[first:last]
-                    for window_start in range(fret_start, fret_end + 1):
-                        window_end = min(fret_end, window_start + 5)
-                        choices_by_string: list[list[tuple[Position, ...]]] = []
-                        for string in string_group:
-                            tones = [
-                                Position(string, fret)
-                                for fret in range(window_start, window_end + 1)
-                                if (pitch_class_at(Position(string, fret)) - root_pitch_class) % 12 in required
-                            ]
-                            choices = [(tone,) for tone in tones]
-                            choices.extend(
-                                (tones[index], tones[index + 1])
-                                for index in range(len(tones) - 1)
-                            )
-                            if not choices:
-                                break
-                            choices_by_string.append(choices)
-                        if len(choices_by_string) != len(string_group):
-                            continue
+        for window_start in range(fret_start, fret_end + 1):
+            window_end = min(fret_end, window_start + 5)
+            choices_by_string: list[list[tuple[Position, ...]]] = []
+            for string in ordered_strings:
+                tones = [
+                    Position(string, fret)
+                    for fret in range(window_start, window_end + 1)
+                    if (pitch_class_at(Position(string, fret)) - root_pitch_class) % 12 in required
+                ]
+                choices = [(tone,) for tone in tones]
+                choices.extend(
+                    (tones[index], tones[index + 1])
+                    for index in range(len(tones) - 1)
+                )
+                if not choices:
+                    break
+                choices_by_string.append(choices)
+            if len(choices_by_string) != len(ordered_strings):
+                continue
 
-                        def extend_path(group_index: int, path: tuple[Position, ...]) -> None:
-                            if len(results) >= 96:
-                                return
-                            if group_index == len(choices_by_string):
-                                covered = {
-                                    (pitch_class_at(position) - root_pitch_class) % 12
-                                    for position in path
-                                }
-                                per_string = {
-                                    string: sum(position.string == string for position in path)
-                                    for string in string_group
-                                }
-                                if required.issubset(covered) and 2 in per_string.values():
-                                    label = f"Sweep box {window_start}-{window_end}"
-                                    results.append((label, path))
-                                return
-                            last_midi = midi_at(path[-1]) if path else -1
-                            for choice in choices_by_string[group_index]:
-                                choice_midis = [midi_at(position) for position in choice]
-                                if choice_midis[0] > last_midi and choice_midis == sorted(choice_midis):
-                                    extend_path(group_index + 1, path + choice)
+            def extend_path(group_index: int, path: tuple[Position, ...]) -> None:
+                if len(results) >= 96:
+                    return
+                if group_index == len(choices_by_string):
+                    covered = {
+                        (pitch_class_at(position) - root_pitch_class) % 12
+                        for position in path
+                    }
+                    per_string = {
+                        string: sum(position.string == string for position in path)
+                        for string in ordered_strings
+                    }
+                    if required.issubset(covered) and 2 in per_string.values():
+                        label = f"Sweep root cycle {window_start}-{window_end}"
+                        results.append((label, path))
+                    return
+                last_midi = midi_at(path[-1]) if path else -1
+                for choice in choices_by_string[group_index]:
+                    choice_midis = [midi_at(position) for position in choice]
+                    choice_offsets = [
+                        (pitch_class_at(position) - root_pitch_class) % 12
+                        for position in choice
+                    ]
+                    expected_offsets = [
+                        intervals[(len(path) + index) % len(intervals)]
+                        for index in range(len(choice))
+                    ]
+                    if (
+                        choice_midis[0] > last_midi
+                        and choice_midis == sorted(choice_midis)
+                        and choice_offsets == expected_offsets
+                    ):
+                        extend_path(group_index + 1, path + choice)
 
-                        extend_path(0, ())
+            extend_path(0, ())
         return results
 
     def _choice_or_error(self, candidates: Sequence[Position]) -> Position:

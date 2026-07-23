@@ -3349,11 +3349,12 @@ class TrainingSessionView:
                 for column in range(columns):
                     button_host.grid_columnconfigure(column, weight=1)
             for index, option in enumerate(self.question.options):
+                compact_width = 12 if self.question.mode == "和弦内音" else 9
                 button = styled_button(
                     button_host,
                     option.label,
                     lambda key=option.key, label=option.label: self._answer_choice(key, label),
-                    width=9 if compact else None,
+                    width=compact_width if compact else None,
                     compact=True,
                 )
                 button.grid(row=index // columns, column=index % columns, padx=4, pady=4, sticky="" if compact else "ew")

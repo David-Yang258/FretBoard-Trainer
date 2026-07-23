@@ -1,7 +1,7 @@
 # FRET NOTE 素材与来源
 
 核验日期：2026-07-23  
-应用版本：0.12.0
+应用版本：0.12.1
 
 `FRET NOTE` 只展示单句，来源信息保存在本文件与 `fretboard_trainer/fret_notes.py`。2026-07-23 22:44–22:48 在代理环境下重新限时检索：Google 与 Wikipedia API 恢复访问，DBpedia 稳定，Fender 仍返回 403。检索约 4 分钟后主动停止，未使用只有搜索摘要支持的内容。以下素材来自可按字段核对的 DBpedia JSON 或 Wikipedia API 返回的页面正文，均应按二手资料理解。
 

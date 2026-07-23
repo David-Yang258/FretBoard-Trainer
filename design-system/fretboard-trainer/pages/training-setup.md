@@ -26,3 +26,7 @@
   do not force the selector and a long note to compete in one row.
 - Arpeggio setup exposes CAGED and sweep as an explicit mode control. Direction remains
   a separate selector so path construction and pitch direction are never conflated.
+- Sweep string selection must form one contiguous run ending on string 1. Report an
+  actionable validation error instead of silently ignoring selected strings.
+- Chord-tone choice buttons reserve enough width for `role · note` labels in both
+  Vintage Sunset and Maple Acoustic themes.
