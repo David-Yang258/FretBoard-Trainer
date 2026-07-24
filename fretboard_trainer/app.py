@@ -1053,9 +1053,17 @@ class FretboardCanvas(tk.Canvas):
             string_index = 5 - visual_row
             y_left = self._string_y(string_index, left)
             y_right = self._string_y(string_index, left + board_width)
-            self.create_line(left, y_left, left + board_width, y_right, fill=string_color, width=2)
+            current_string_color = COLORS["focus"] if string_index == self.highlighted_string else string_color
+            self.create_line(left, y_left, left + board_width, y_right, fill=current_string_color, width=2)
             label = f"{STRING_NUMBERS[string_index]}弦 {OPEN_STRING_NAMES[string_index]}"
-            self.create_text(left - 10, y_left, text=label, anchor="e", fill=COLORS["text"], font=(FONT, 9))
+            self.create_text(
+                left - 10,
+                y_left,
+                text=label,
+                anchor="e",
+                fill=COLORS["focus"] if string_index == self.highlighted_string else COLORS["text"],
+                font=(FONT, 9, "bold" if string_index == self.highlighted_string else "normal"),
+            )
 
         for marker in self.markers:
             x, y = self._position_center(marker.position)
@@ -1151,6 +1159,17 @@ def _heatmap_columns(width: int, item_count: int) -> int:
 
 def _uses_compact_header(width: int) -> bool:
     return width < 1050
+
+
+def _guided_path_string(question: Question, path_index: int) -> int | None:
+    """Return the next string hint for sweep paths without revealing a fret."""
+    if (
+        question.task == "path"
+        and question.metadata.get("path_style") == "sweep"
+        and 0 <= path_index < len(question.path_positions)
+    ):
+        return question.path_positions[path_index].string
+    return question.highlighted_string
 
 
 class ActivityChart(tk.Canvas):
@@ -2155,11 +2174,105 @@ class TrainerApplication:
             shape_var.trace_add("write", draw_shape)
             draw_shape()
 
+        def render_sweep() -> None:
+            clear_content()
+            shell = panel(content, 0)
+            shell.pack(fill="both", expand=True)
+            section_header(
+                shell,
+                "REF.05 / SWEEP ROUTE",
+                "常见扫拨琶音路径",
+                "选择根音、和弦与根音起点弦；编号按实际音高上行",
+            )
+            controls = tk.Frame(shell, bg=COLORS["panel"], padx=18, pady=6)
+            controls.pack(fill="x")
+            root_var = tk.StringVar(value="C")
+            quality_var = tk.StringVar(value="大三和弦")
+            start_var = tk.StringVar(value="6 弦")
+            for label, variable, values, width in (
+                ("ROOT", root_var, list(ROOT_SPELLINGS), 9),
+                ("CHORD", quality_var, ["大三和弦", "小三和弦", "大七和弦", "属七和弦", "小七和弦"], 16),
+                ("ROOT START", start_var, ["6 弦", "5 弦", "4 弦", "3 弦"], 9),
+            ):
+                tk.Label(controls, text=label, bg=COLORS["panel"], fg=COLORS["blue"], font=(MONO, 8, "bold")).pack(side="left", padx=(0, 6))
+                make_option(controls, variable, values, width=width).pack(side="left", padx=(0, 16))
+            route_info = tk.Label(controls, text="", bg=COLORS["panel"], fg=COLORS["accent"], font=(MONO, 9, "bold"))
+            route_info.pack(side="right")
+            board = FretboardCanvas(
+                shell,
+                theme=str(self.settings["instrument_style"]),
+                fret_spacing=str(self.settings["fret_spacing"]),
+                height=370,
+            )
+            board.pack(fill="both", expand=True, padx=10, pady=(4, 4))
+            route_notes = tk.Label(
+                shell,
+                text="",
+                bg=COLORS["panel_2"],
+                fg=COLORS["text"],
+                font=(FONT, 9, "bold"),
+                padx=14,
+                pady=7,
+                wraplength=850,
+                justify="left",
+            )
+            route_notes.pack(fill="x", padx=10)
+            tk.Label(
+                shell,
+                text="参考路径用于理解音序与换弦位置，并非唯一指法；练习页只提示下一根琴弦，不提示目标品位。",
+                bg=COLORS["panel"],
+                fg=COLORS["muted"],
+                font=(FONT, 9),
+                padx=14,
+                pady=6,
+                justify="left",
+            ).pack(anchor="w")
+
+            def draw_sweep(*_args: object) -> None:
+                root_pc = parse_spelled_note(root_var.get())[2]
+                start_display = int(start_var.get().split()[0])
+                start_internal = STRING_NUMBERS.index(start_display)
+                accidental_mode = "flat" if "b" in root_var.get() else "sharp"
+                question = QuestionFactory(random.Random(0)).arpeggio_path(
+                    list(range(6)),
+                    0,
+                    15,
+                    root_pc,
+                    quality_var.get(),
+                    "ascending",
+                    accidental_mode,
+                    "sweep",
+                    start_internal,
+                )
+                path = question.path_positions
+                markers = tuple(
+                    Marker(position, str(index + 1), "primary" if index == 0 else "secondary")
+                    for index, position in enumerate(path)
+                )
+                board.show_question(0, 15, markers, None, None)
+                quality = CHORD_QUALITIES[quality_var.get()]
+                tone_names = list(chord_tones(root_var.get(), quality_var.get()))
+                played_notes = [tone_names[index % len(tone_names)] for index in range(len(path))]
+                route_info.configure(text=f"{root_var.get()}{quality.symbol_suffix}  //  {start_display}→1 弦  //  {len(path)} NOTES")
+                route_notes.configure(
+                    text=(
+                        f"和弦音：{' · '.join(tone_names)}    //    "
+                        f"路径：{' → '.join(played_notes)}    //    "
+                        f"位置：{' → '.join(position.label() for position in path)}"
+                    )
+                )
+
+            root_var.trace_add("write", draw_sweep)
+            quality_var.trace_add("write", draw_sweep)
+            start_var.trace_add("write", draw_sweep)
+            draw_sweep()
+
         renderers = {
             "circle": render_circle,
             "interval": render_interval,
             "harmony": render_harmony,
             "caged": render_caged,
+            "sweep": render_sweep,
         }
 
         def activate(key: str) -> None:
@@ -2179,6 +2292,7 @@ class TrainerApplication:
             ("interval", "02  互动音程"),
             ("harmony", "03  和弦 / 音阶"),
             ("caged", "04  CAGED 指板"),
+            ("sweep", "05  扫拨路径"),
         ]
         for key, label in tabs:
             button = tk.Button(
@@ -2457,7 +2571,7 @@ class TrainerApplication:
         elif mode == "arpeggio":
             accidental.set("十二音 · 降号")
             form_row("和弦根音", make_option(card, arpeggio_root, list(TONIC_LABELS)), "琶音类型进入训练后可随时切换")
-            form_row("路径类型", make_option(card, arpeggio_style, ["CAGED 指型", "扫拨路径"]), "扫拨路径跨连续琴弦，每根弦安排 1–2 个音")
+            form_row("路径类型", make_option(card, arpeggio_style, ["CAGED 指型", "扫拨路径"]), "扫拨可从所选范围内的 6/5/4/3 弦根音起步，每根弦安排 1–2 个音并走到 1 弦")
             form_row("路径方向", make_option(card, arpeggio_direction, ["上行", "下行", "往返"]), "起点会直接给出，之后按音高顺序逐音点击")
             form_row("临时记号", make_option(card, accidental, ["十二音 · 降号", "十二音 · 升号"]), "只影响根音与和弦标记")
         elif mode == "adaptive":
@@ -2504,7 +2618,7 @@ class TrainerApplication:
             "interval": "A、B 音高差不超过八度，且弦距 ≤ 2、品差 ≤ 5，音程忽略方向。",
             "scale": "根音与音级采用局部位置对：弦距不超过 2、品位差不超过 5。",
             "chord": "设置页只固定根音；和弦类型进入训练后选择，参考圆点不泄露答案。",
-            "arpeggio": "CAGED 路径保持完整指型；扫拨路径按真实音高跨连续琴弦运动，答错不会重置进度。",
+            "arpeggio": "CAGED 路径保持完整指型；扫拨按真实音高从多种根音弦起步，并高亮提示下一目标弦，答错不会重置进度。",
             "adaptive": "系统约 88% 选择历史薄弱目标，保留少量探索题，避免只练已经出现过的内容。",
         }
         tip_frame = tk.Frame(card, bg=COLORS["header"], padx=14, pady=10, highlightbackground=COLORS["line_bright"], highlightthickness=1)
@@ -3474,11 +3588,13 @@ class TrainingSessionView:
             click_handler = self._answer_position
         else:
             click_handler = None
+        guided_sweep = self.question.metadata.get("path_style") == "sweep"
+        next_path_string = _guided_path_string(self.question, self.path_index)
         self.fretboard.show_question(
             int(self.config["fret_start"]),
             int(self.config["fret_end"]),
             self.question.markers,
-            self.question.highlighted_string,
+            next_path_string,
             click_handler,
         )
         if self.question.task == "choice":
@@ -3500,9 +3616,18 @@ class TrainingSessionView:
                 )
                 button.grid(row=index // columns, column=index % columns, padx=4, pady=4, sticky="" if compact else "ew")
         elif self.question.task == "path":
+            target_string = self.question.path_positions[self.path_index].display_string
+            guidance = (
+                f"NEXT STRING  {target_string} 弦  ·  "
+                if guided_sweep
+                else ""
+            )
             tk.Label(
                 self.choice_frame,
-                text=f"PATH  01 / {len(self.question.path_positions):02d}  ·  起点已给出，请点击第 2 音",
+                text=(
+                    f"PATH  01 / {len(self.question.path_positions):02d}  ·  "
+                    f"{guidance}起点已给出，请点击第 2 音"
+                ),
                 bg=COLORS["bg"],
                 fg=COLORS["blue"],
                 font=(MONO, 9, "bold"),
@@ -3535,8 +3660,13 @@ class TrainingSessionView:
         if position != path[self.path_index]:
             self._submit(False, position.label())
             assert self.status_label is not None
+            string_hint = (
+                f"，目标在 {path[self.path_index].display_string} 弦"
+                if self.question.metadata.get("path_style") == "sweep"
+                else ""
+            )
             self.status_label.configure(
-                text=f"RETRY  //  路径未前进，当前应完成第 {self.path_index + 1} 音",
+                text=f"RETRY  //  路径未前进，当前应完成第 {self.path_index + 1} 音{string_hint}",
                 fg=COLORS["bad"],
             )
             return
@@ -3579,14 +3709,22 @@ class TrainingSessionView:
             int(self.config["fret_start"]),
             int(self.config["fret_end"]),
             completed_markers,
-            None,
+            _guided_path_string(self.question, self.path_index),
             self._answer_path,
         )
         for child in self.choice_frame.winfo_children():
             child.destroy()
+        guidance = (
+            f"NEXT STRING  {path[self.path_index].display_string} 弦  ·  "
+            if self.question.metadata.get("path_style") == "sweep"
+            else ""
+        )
         tk.Label(
             self.choice_frame,
-            text=f"PATH  {self.path_index:02d} / {len(path):02d}  ·  继续点击第 {self.path_index + 1} 音",
+            text=(
+                f"PATH  {self.path_index:02d} / {len(path):02d}  ·  "
+                f"{guidance}继续点击第 {self.path_index + 1} 音"
+            ),
             bg=COLORS["bg"],
             fg=COLORS["blue"],
             font=(MONO, 9, "bold"),

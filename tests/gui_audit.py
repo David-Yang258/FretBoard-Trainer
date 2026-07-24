@@ -136,6 +136,15 @@ def _open_manual_interval_bottom(app: TrainerApplication) -> None:
     _scroll_to_bottom(app)
 
 
+def _open_manual_sweep(app: TrainerApplication) -> None:
+    app.show_manual()
+    for widget in _walk(app.root):
+        if isinstance(widget, tk.Button) and str(widget.cget("text")).startswith("05"):
+            widget.invoke()
+            return
+    raise RuntimeError("manual sweep tab was not found")
+
+
 def _open_stats_bottom(app: TrainerApplication) -> None:
     app.show_stats()
     _scroll_to_bottom(app)
@@ -303,6 +312,7 @@ def run_audit(output: Path) -> int:
             [
                 ("manual_interval", "手册互动音程", lambda: _open_manual_interval(app)),
                 ("manual_interval_bottom", "手册互动音程底部", lambda: _open_manual_interval_bottom(app)),
+                ("manual_sweep", "手册扫拨路径", lambda: _open_manual_sweep(app)),
                 ("stats_bottom", "训练数据底部", lambda: _open_stats_bottom(app)),
                 ("settings_bottom", "全局设置底部", lambda: _open_settings_bottom(app)),
                 ("theory_setup", "理论设置", lambda: app.show_theory_setup("interval")),
@@ -349,6 +359,20 @@ def run_audit(output: Path) -> int:
             failures.extend(f"live_sweep@980x680: {issue}" for issue in _layout_issues(root))
             filename = output / "live-sweep-980x680.png"
             snapshots.append(("扫拨路径训练  980x680", _capture(root, filename)))
+            assert active_session.question is not None
+            initial_string = active_session.question.path_positions[active_session.path_index].string
+            while (
+                active_session.path_index < len(active_session.question.path_positions)
+                and active_session.question.path_positions[active_session.path_index].string == initial_string
+            ):
+                active_session._answer_path(active_session.question.path_positions[active_session.path_index])
+            root.update_idletasks()
+            if active_session.path_index < len(active_session.question.path_positions):
+                expected_string = active_session.question.path_positions[active_session.path_index].string
+                if active_session.fretboard is None or active_session.fretboard.highlighted_string != expected_string:
+                    failures.append("live_sweep_next_string@980x680: target-string highlight did not advance")
+                filename = output / "live-sweep-next-string-980x680.png"
+                snapshots.append(("扫拨路径下一弦提示  980x680", _capture(root, filename)))
             active_session.ended = True
             active_session = None
 

@@ -256,8 +256,8 @@ class QuestionFactoryTests(unittest.TestCase):
                 self.assertTrue(all(count in (1, 2) for count in counts.values()))
                 self.assertIn(2, counts.values())
                 used_strings = sorted(counts)
-                self.assertEqual(used_strings, self.strings)
-                self.assertEqual(path[0].string, 0)
+                self.assertEqual(used_strings, list(range(path[0].string, 6)))
+                self.assertIn(path[0].string, (0, 1, 2, 3))
                 self.assertEqual(path[-1].string, 5)
                 covered = {
                     (pitch_class_at(position) - root_pitch_class) % 12
@@ -265,6 +265,9 @@ class QuestionFactoryTests(unittest.TestCase):
                 }
                 self.assertTrue(set(quality.intervals).issubset(covered))
                 self.assertEqual(question.metadata["path_style"], "sweep")
+                self.assertEqual(question.metadata["sweep_root_start_string"], path[0].display_string)
+                self.assertIn(f"根音起点 {path[0].display_string} 弦", question.prompt)
+                self.assertIn(f"首个目标 {path[1].display_string} 弦", question.prompt)
 
         for direction in ("ascending", "descending", "round_trip"):
             question = self.factory.arpeggio_path(
@@ -284,6 +287,44 @@ class QuestionFactoryTests(unittest.TestCase):
             self.factory.arpeggio_path(
                 [0, 1, 2, 3, 4], 0, 15, 0, "大三和弦", "ascending", "flat", "sweep"
             )
+
+    def test_sweep_paths_support_each_common_root_start_string(self) -> None:
+        for start_string in range(4):
+            for root_pitch_class in range(12):
+                for quality_name, quality in CHORD_QUALITIES.items():
+                    question = self.factory.arpeggio_path(
+                        self.strings,
+                        0,
+                        15,
+                        root_pitch_class,
+                        quality_name,
+                        "ascending",
+                        "flat",
+                        "sweep",
+                        start_string,
+                    )
+                    path = question.path_positions
+                    self.assertEqual(path[0].string, start_string)
+                    self.assertEqual(path[-1].string, 5)
+                    self.assertEqual(sorted({position.string for position in path}), list(range(start_string, 6)))
+
+    def test_sweep_randomization_balances_available_start_strings(self) -> None:
+        starts = {
+            self.factory.arpeggio_path(
+                self.strings, 0, 15, 0, "大三和弦", "ascending", "flat", "sweep"
+            ).path_positions[0].string
+            for _ in range(120)
+        }
+        self.assertEqual(starts, {0, 1, 2, 3})
+
+    def test_c_sweep_from_low_e_eighth_fret_has_both_valid_second_string_routes(self) -> None:
+        candidates = self.factory._sweep_arpeggio_candidates(
+            set(self.strings), 0, 15, 0, CHORD_QUALITIES["大三和弦"].intervals, 0
+        )
+        matching_paths = [path for _name, path in candidates if path[0] == Position(0, 8)]
+
+        self.assertEqual({path[1] for path in matching_paths} & {Position(0, 12), Position(1, 7)}, {Position(0, 12), Position(1, 7)})
+        self.assertEqual(len(matching_paths), len(set(matching_paths)))
 
     def test_adaptive_target_filters_generate_requested_concepts(self) -> None:
         selection = self.factory.note_selection(self.strings, 0, 12, "flat", "note", 0, 0, 0)

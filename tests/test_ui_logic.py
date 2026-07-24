@@ -17,6 +17,7 @@ from fretboard_trainer.app import (
     _fret_from_boundaries,
     _fretboard_vertical_geometry,
     _heatmap_columns,
+    _guided_path_string,
     _apply_color_theme,
     _theme_brand,
     _stats_time_scope,
@@ -164,6 +165,37 @@ class AdaptivePromptTests(unittest.TestCase):
         self.assertIn("当前主音：1 = D", context)
         self.assertIn("认音 · 唱名", context)
         self.assertNotIn("b3", context)
+
+
+class SweepGuidanceTests(unittest.TestCase):
+    def test_sweep_guidance_returns_only_the_next_string(self) -> None:
+        path = (app_module.Position(0, 8), app_module.Position(0, 12), app_module.Position(1, 7))
+        question = app_module.Question(
+            mode="琶音路径",
+            subtype="扫拨 · 上行",
+            task="path",
+            prompt="C 大三和弦",
+            answer_label="C sweep",
+            path_positions=path,
+            metadata={"path_style": "sweep"},
+        )
+
+        self.assertEqual(_guided_path_string(question, 1), 0)
+        self.assertEqual(_guided_path_string(question, 2), 1)
+        self.assertIsNone(_guided_path_string(question, 3))
+
+    def test_caged_path_does_not_receive_step_string_guidance(self) -> None:
+        question = app_module.Question(
+            mode="琶音路径",
+            subtype="CAGED · 上行",
+            task="path",
+            prompt="C 大三和弦",
+            answer_label="C CAGED",
+            path_positions=(app_module.Position(0, 8), app_module.Position(1, 7)),
+            metadata={"path_style": "caged"},
+        )
+
+        self.assertIsNone(_guided_path_string(question, 1))
 
 
 class ColorThemeTests(unittest.TestCase):
