@@ -1,21 +1,15 @@
 @echo off
 setlocal
+chcp 65001 >nul
 cd /d "%~dp0"
 
-set "CONDA_BASE="
-where conda >nul 2>&1
-if not errorlevel 1 for /f "delims=" %%I in ('conda info --base 2^>nul') do set "CONDA_BASE=%%I"
+powershell -NoProfile -ExecutionPolicy Bypass -File "%~dp0scripts\windows_launcher.ps1"
+set "EXIT_CODE=%ERRORLEVEL%"
 
-if defined CONDA_BASE if exist "%CONDA_BASE%\python.exe" (
-    "%CONDA_BASE%\python.exe" main.py
-    if errorlevel 1 goto failed
-    exit /b 0
+if not "%EXIT_CODE%"=="0" (
+    echo.
+    echo 启动失败。请根据上方提示处理后，再双击本文件。
+    pause
 )
 
-python main.py
-if errorlevel 1 goto failed
-exit /b 0
-
-:failed
-pause
-exit /b 1
+exit /b %EXIT_CODE%
