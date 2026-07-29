@@ -21,6 +21,9 @@ NOTE_NAMES_SHARP = ("C", "C#", "D", "D#", "E", "F", "F#", "G", "G#", "A", "A#", 
 NOTE_NAMES_FLAT = ("C", "Db", "D", "Eb", "E", "F", "Gb", "G", "Ab", "A", "Bb", "B")
 NATURAL_PITCH_CLASSES = (0, 2, 4, 5, 7, 9, 11)
 MAJOR_SCALE = (0, 2, 4, 5, 7, 9, 11)
+NOTE_LETTERS = ("C", "D", "E", "F", "G", "A", "B")
+NATURAL_LETTER_PITCH = {"C": 0, "D": 2, "E": 4, "F": 5, "G": 7, "A": 9, "B": 11}
+PITCH_DIFFERENCE_ACCIDENTAL = {0: "", 1: "#", 2: "##", 10: "bb", 11: "b"}
 
 DEGREES_SHARP = ("1", "#1", "2", "#2", "3", "4", "#4", "5", "#5", "6", "#6", "7")
 DEGREES_FLAT = ("1", "b2", "2", "b3", "3", "4", "b5", "5", "b6", "6", "b7", "7")
@@ -276,6 +279,48 @@ def pitch_class_at(position: Position) -> int:
 def note_name(pitch_class: int, style: str = "sharp") -> str:
     names = NOTE_NAMES_FLAT if style == "flat" else NOTE_NAMES_SHARP
     return names[pitch_class % 12]
+
+
+def chord_tone_names(
+    root_pitch_class: int,
+    quality_name: str,
+    style: str = "sharp",
+) -> tuple[str, ...]:
+    """Spell chord tones as stacked thirds instead of unrelated enharmonics.
+
+    ``style`` chooses the root spelling (for example C# versus Db). The third,
+    fifth and seventh then use the required letter names, so D major is
+    D-F#-A even when the surrounding fretboard prefers flat note labels.
+    """
+    if quality_name not in CHORD_QUALITIES:
+        raise ValueError("unknown chord quality")
+    quality = CHORD_QUALITIES[quality_name]
+    root_name = note_name(root_pitch_class, style)
+    return spell_stacked_thirds(root_name, root_pitch_class, quality.intervals)
+
+
+def spell_stacked_thirds(
+    root_name: str,
+    root_pitch_class: int,
+    intervals: Sequence[int],
+) -> tuple[str, ...]:
+    """Spell a three- or four-note tertian chord from an explicit root name."""
+    if len(intervals) not in (3, 4) or intervals[0] != 0:
+        raise ValueError("stacked-thirds spelling requires a root-position triad or seventh chord")
+    if not root_name or root_name[0] not in NOTE_LETTERS:
+        raise ValueError("invalid chord root spelling")
+    root_letter_index = NOTE_LETTERS.index(root_name[0])
+    letter_steps = (0, 2, 4) if len(intervals) == 3 else (0, 2, 4, 6)
+    tones: list[str] = []
+    for letter_step, interval in zip(letter_steps, intervals):
+        letter = NOTE_LETTERS[(root_letter_index + letter_step) % len(NOTE_LETTERS)]
+        pitch_class = (root_pitch_class + interval) % 12
+        difference = (pitch_class - NATURAL_LETTER_PITCH[letter]) % 12
+        accidental = PITCH_DIFFERENCE_ACCIDENTAL.get(difference)
+        if accidental is None:
+            raise ValueError("chord tone requires an unsupported accidental")
+        tones.append(letter + accidental)
+    return tuple(tones)
 
 
 def degree_name(offset: int, style: str = "flat") -> str:
@@ -594,7 +639,9 @@ class QuestionFactory:
             raise ValueError("unknown chord quality")
         quality = CHORD_QUALITIES[quality_name]
         style = _style_for_labels(accidental_mode)
-        symbol = note_name(root_pitch_class, style) + quality.symbol_suffix
+        tone_names = chord_tone_names(root_pitch_class, quality_name, style)
+        tone_name_by_interval = dict(zip(quality.intervals, tone_names))
+        symbol = tone_names[0] + quality.symbol_suffix
         positions = all_positions(strings, fret_start, fret_end)
         candidates = [
             position
@@ -626,7 +673,7 @@ class QuestionFactory:
             seed = self.rng.choice(candidates)
         offset = (pitch_class_at(seed) - root_pitch_class) % 12
         role = chord_role_name(offset)
-        tone_name = note_name(root_pitch_class + offset, style)
+        tone_name = tone_name_by_interval[offset]
         metadata = {
             "chord": symbol,
             "root_pitch_class": root_pitch_class,
@@ -642,7 +689,7 @@ class QuestionFactory:
             options = tuple(
                 Choice(
                     f"interval:{interval}",
-                    f"{chord_role_name(interval)} · {note_name(root_pitch_class + interval, style)}",
+                    f"{chord_role_name(interval)} · {tone_name_by_interval[interval]}",
                 )
                 for interval in quality.intervals
             )

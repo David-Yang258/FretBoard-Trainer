@@ -10,7 +10,14 @@ from dataclasses import dataclass, field
 import random
 import re
 
-from .domain import CHORD_QUALITIES, INTERVAL_NAMES, OPEN_MIDI, STRING_NUMBERS, ChordQuality
+from .domain import (
+    CHORD_QUALITIES,
+    INTERVAL_NAMES,
+    OPEN_MIDI,
+    STRING_NUMBERS,
+    ChordQuality,
+    spell_stacked_thirds,
+)
 
 
 LETTERS = ("C", "D", "E", "F", "G", "A", "B")
@@ -244,13 +251,8 @@ def theoretical_degree_interval(first: str, second: str) -> str:
 
 def chord_tones(root: str, quality_name: str) -> tuple[str, ...]:
     quality = THEORY_CHORD_QUALITIES[quality_name]
-    root_letter, _accidental, root_pitch = parse_spelled_note(root)
-    root_index = LETTERS.index(root_letter)
-    letter_steps = (0, 2, 4) if len(quality.intervals) == 3 else (0, 2, 4, 6)
-    return tuple(
-        spell_pitch(LETTERS[(root_index + step) % 7], (root_pitch + interval) % 12)
-        for step, interval in zip(letter_steps, quality.intervals)
-    )
+    _root_letter, _accidental, root_pitch = parse_spelled_note(root)
+    return spell_stacked_thirds(root, root_pitch, quality.intervals)
 
 
 def scale_tones(root: str, scale_name: str) -> tuple[str, ...]:
