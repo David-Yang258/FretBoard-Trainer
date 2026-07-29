@@ -530,6 +530,7 @@ class QuestionFactory:
         accidental_mode: str = "flat",
         target_root_pitch_class: int | None = None,
         target_degree_offset: int | None = None,
+        hint_mode: str = "none",
     ) -> Question:
         if scale_name not in SCALES:
             raise ValueError("unknown scale")
@@ -561,6 +562,30 @@ class QuestionFactory:
         root_pc = pitch_class_at(root)
         degree_pc = pitch_class_at(degree_position)
         degree = degree_name(offset, style)
+
+        def scale_shape_markers(target_string: int, known_marker: Marker) -> tuple[Marker, ...]:
+            """Show a compact scale box without revealing the target-string answer."""
+            if hint_mode != "shape":
+                return (known_marker,)
+
+            low_fret = min(root.fret, degree_position.fret)
+            high_fret = max(root.fret, degree_position.fret)
+            window_start = max(fret_start, low_fret - 1)
+            window_end = min(fret_end, window_start + LOCAL_MAX_FRET_SPAN)
+            if window_end < high_fret:
+                window_end = high_fret
+                window_start = max(fret_start, window_end - LOCAL_MAX_FRET_SPAN)
+
+            hints = [
+                Marker(position, "R" if pitch_class_at(position) == root_pc else "", "hint")
+                for position in positions
+                if window_start <= position.fret <= window_end
+                and position.string != target_string
+                and position != known_marker.position
+                and (pitch_class_at(position) - root_pc) % 12 in scale
+            ]
+            return (known_marker, *hints)
+
         if direction == "degree_to_root":
             correct = tuple(
                 p
@@ -576,7 +601,7 @@ class QuestionFactory:
                 prompt=f"标记音是 {degree}，请在 {root.display_string} 弦找到根音",
                 answer_label=note_name(root_pc, style),
                 correct_positions=correct,
-                markers=(Marker(degree_position, degree),),
+                markers=scale_shape_markers(root.string, Marker(degree_position, degree)),
                 highlighted_string=root.string,
                 target_label=f"{scale_name} 根音",
                 metadata={
@@ -586,6 +611,7 @@ class QuestionFactory:
                     "root_pitch_class": root_pc,
                     "direction": direction,
                     "accidental_mode": accidental_mode,
+                    "hint_mode": hint_mode,
                 },
             )
 
@@ -604,7 +630,7 @@ class QuestionFactory:
             prompt=f"以 {root_label} 为根音，请在 {degree_position.display_string} 弦找到 {degree}",
             answer_label=degree,
             correct_positions=correct,
-            markers=(Marker(root, "R"),),
+            markers=scale_shape_markers(degree_position.string, Marker(root, "R")),
             highlighted_string=degree_position.string,
             target_label=f"{scale_name} {degree}",
             metadata={
@@ -614,6 +640,7 @@ class QuestionFactory:
                 "root_pitch_class": root_pc,
                 "direction": direction,
                 "accidental_mode": accidental_mode,
+                "hint_mode": hint_mode,
             },
         )
 

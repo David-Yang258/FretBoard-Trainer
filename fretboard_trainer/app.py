@@ -2545,7 +2545,9 @@ class TrainerApplication:
         accidental = tk.StringVar(value="自然音（7 音）")
         tonic = tk.StringVar(value="C")
         scale_name = tk.StringVar(value="自然大调")
+        scale_root = tk.StringVar(value="随机主音")
         scale_direction = tk.StringVar(value="根音 → 音级")
+        scale_hint = tk.StringVar(value="不显示指型")
         chord_direction = tk.StringVar(value="内音识别")
         chord_root = tk.StringVar(value="C")
         chord_hint = tk.StringVar(value="不显示按法")
@@ -2561,7 +2563,9 @@ class TrainerApplication:
         elif mode == "scale":
             accidental.set("十二音 · 降号")
             form_row("音阶", make_option(card, scale_name, list(SCALES), width=24))
+            form_row("音阶主音", make_option(card, scale_root, ["随机主音"] + list(TONIC_LABELS), width=16), "固定一个主音建立调性感，或随机覆盖十二个主音")
             form_row("训练方向", make_option(card, scale_direction, ["根音 → 音级", "音级 → 根音"]), "位置对限制在局部把位内")
+            form_row("音阶指型", make_option(card, scale_hint, ["不显示指型", "显示局部指型"], width=16), "显示本题把位内的调内音；目标琴弦不增加提示点，避免直接泄露答案")
             form_row("临时记号", make_option(card, accidental, ["十二音 · 降号", "十二音 · 升号"]), "只影响显示，不影响实际音高")
         elif mode == "chord":
             accidental.set("十二音 · 降号")
@@ -2616,7 +2620,7 @@ class TrainerApplication:
             "note_selection": "题目给出音名/音级并高亮一根弦。请直接点击品位。",
             "note_identification": "指板上会出现问号标记，请从下方按钮中选择答案。",
             "interval": "A、B 音高差不超过八度，且弦距 ≤ 2、品差 ≤ 5，音程忽略方向。",
-            "scale": "根音与音级采用局部位置对：弦距不超过 2、品位差不超过 5。",
+            "scale": "可固定主音或随机训练。局部指型用 R 标根音、圆点标调内音，且不在目标琴弦增加提示点。",
             "chord": "设置页只固定根音；和弦类型进入训练后选择，参考圆点不泄露答案。",
             "arpeggio": "CAGED 路径保持完整指型；扫拨按真实音高从多种根音弦起步，并高亮提示下一目标弦，答错不会重置进度。",
             "adaptive": "系统约 88% 选择历史薄弱目标，保留少量探索题，避免只练已经出现过的内容。",
@@ -2676,7 +2680,9 @@ class TrainerApplication:
                 "representation": "degree" if representation.get().startswith("唱名") else "note",
                 "tonic": TONIC_LABELS[tonic.get()],
                 "scale_name": scale_name.get(),
+                "scale_root": None if scale_root.get() == "随机主音" else TONIC_LABELS[scale_root.get()],
                 "scale_direction": "degree_to_root" if scale_direction.get().startswith("音级") else "root_to_degree",
+                "scale_hint": "shape" if scale_hint.get() == "显示局部指型" else "none",
                 "chord_direction": "identify" if chord_direction.get() == "内音识别" else "locate",
                 "chord_root": TONIC_LABELS[chord_root.get()],
                 "chord_quality": "大三和弦",
@@ -3277,11 +3283,15 @@ class TrainingSessionView:
         if mode == "interval":
             return self.factory.interval_identification(*common)
         if mode == "scale":
+            scale_root_value = self.config.get("scale_root")
             return self.factory.scale_training(
                 *common,
                 str(self.config["scale_name"]),
                 str(self.config["scale_direction"]),
                 str(self.config["accidental_mode"]),
+                int(scale_root_value) if scale_root_value is not None else None,
+                None,
+                str(self.config.get("scale_hint", "none")),
             )
         if mode == "chord":
             return self.factory.chord_training(
@@ -3386,6 +3396,7 @@ class TrainingSessionView:
                 accidental_mode,
                 self._optional_int(metadata, "root_pitch_class") if candidate else None,
                 self._optional_int(metadata, "degree_offset") if candidate else None,
+                str(self.config.get("scale_hint", "none")),
             )
         if source_key == "chord":
             quality_name = str(metadata.get("quality", ""))
