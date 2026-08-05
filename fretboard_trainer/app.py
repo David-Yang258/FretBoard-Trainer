@@ -88,6 +88,8 @@ COLOR_THEMES = {
         "focus": "#f0c58d",
         "brass": "#d7a85d",
         "paper": "#f1d9b5",
+        "wound_string": "#bfad6f",
+        "plain_string": "#d3d8dd",
         "shadow": "#120c0f",
         "groove": "#211519",
         "chart_fill": "#42282e",
@@ -120,6 +122,8 @@ COLOR_THEMES = {
         "focus": "#f4d49a",
         "brass": "#c9974e",
         "paper": "#f7e4bc",
+        "wound_string": "#bfad6f",
+        "plain_string": "#ded9cc",
         "shadow": "#100d0a",
         "groove": "#17120e",
         "chart_fill": "#4b3927",
@@ -877,6 +881,15 @@ def _fret_from_boundaries(boundaries: list[float], x: float, fret_start: int) ->
     return fret_start + column
 
 
+# Visual tuning for FretboardCanvas (edit freely).
+NECK_BODY_STRING_SPAN = 0.94  # string span as a fraction of local neck height
+NECK_NUT_WIDTH_RATIO = 0.86   # neck width at the nut/headstock end vs the body end
+NECK_EDGE_PADDING = 18        # neck extends this many px above/below the string span
+# Physical string diameters (mm) for a standard electric set, index 0=6弦 ... 5=1弦.
+STRING_DIAMETERS_MM = (1.07, 0.81, 0.61, 0.41, 0.28, 0.23)
+STRING_WIDTH_SCALE = 1 / 0.23  # px per mm, so the 1st string renders at ~1px
+
+
 class FretboardCanvas(tk.Canvas):
     """Width-responsive fretboard with optional fixed vertical playing scale."""
 
@@ -975,43 +988,49 @@ class FretboardCanvas(tk.Canvas):
         self._geometry = (left, top, board_width, board_height)
 
         if self.theme == "electric":
-            board_fill, board_edge, fret_color, string_color, dot_color = (
+            board_fill, board_edge, fret_color, dot_color = (
                 "#34252a",
                 COLORS["shadow"],
                 COLORS["brass"],
-                COLORS["paper"],
                 COLORS["blue"],
             )
             grain_target = COLORS["panel_active"]
         else:
-            board_fill, board_edge, fret_color, string_color, dot_color = (
+            board_fill, board_edge, fret_color, dot_color = (
                 COLORS["fretboard_dark"],
                 COLORS["shadow"],
                 COLORS["brass"],
-                COLORS["paper"],
                 COLORS["accent"],
             )
             grain_target = COLORS["wood_grain"]
 
-        self.create_rectangle(
-            left,
-            top - 18,
-            left + board_width,
-            top + board_height + 18,
+        center_y = top + board_height / 2
+        neck_left_half = self._neck_half(left)
+        neck_right_half = self._neck_half(left + board_width)
+        self.create_polygon(
+            left, center_y - neck_left_half,
+            left + board_width, center_y - neck_right_half,
+            left + board_width, center_y + neck_right_half,
+            left, center_y + neck_left_half,
             fill=board_fill,
             outline=board_edge,
             width=3,
         )
-        grain_height = (board_height + 32) / 9
-        for band in range(9):
-            y1 = top - 16 + band * grain_height
-            y2 = y1 + grain_height + 1
+        band_count = 9
+        inset = 3
+        for band in range(band_count):
+            start_fraction = band / band_count
+            end_fraction = (band + 1) / band_count
             amount = 0.10 + (band % 3) * 0.035
-            self.create_rectangle(
-                left + 3,
-                y1,
-                left + board_width - 3,
-                y2,
+            self.create_polygon(
+                left + inset,
+                center_y - neck_left_half + 2 * neck_left_half * start_fraction,
+                left + board_width - inset,
+                center_y - neck_right_half + 2 * neck_right_half * start_fraction,
+                left + board_width - inset,
+                center_y - neck_right_half + 2 * neck_right_half * end_fraction,
+                left + inset,
+                center_y - neck_left_half + 2 * neck_left_half * end_fraction,
                 fill=_blend_color(board_fill, grain_target, amount),
                 outline="",
             )
@@ -1036,25 +1055,38 @@ class FretboardCanvas(tk.Canvas):
             if self.fret_start == 0 and column == 1:
                 line_width = 6
                 color = COLORS["paper"]
-            self.create_line(x, top - 18, x, top + board_height + 18, fill=color, width=line_width)
+            half = self._neck_half(x)
+            self.create_line(x, center_y - half, x, center_y + half, fill=color, width=line_width)
 
         for index, fret in enumerate(frets):
             x = (self._x_boundaries[index] + self._x_boundaries[index + 1]) / 2
             self.create_text(x, top - 27, text=str(fret), fill=COLORS["muted"], font=(FONT, 9))
             if fret in (3, 5, 7, 9, 12, 15, 17, 19, 21, 24):
-                dot_y = top + board_height / 2
                 if fret in (12, 24):
-                    self.create_oval(x - 4, dot_y - 25, x + 4, dot_y - 17, fill=dot_color, outline="")
-                    self.create_oval(x - 4, dot_y + 17, x + 4, dot_y + 25, fill=dot_color, outline="")
+                    # Double inlays align with the B string (2弦) and A string (5弦).
+                    b_y = self._string_y(4, x)
+                    a_y = self._string_y(1, x)
+                    self.create_oval(x - 4, b_y - 4, x + 4, b_y + 4, fill=dot_color, outline="")
+                    self.create_oval(x - 4, a_y - 4, x + 4, a_y + 4, fill=dot_color, outline="")
                 else:
-                    self.create_oval(x - 4, dot_y - 4, x + 4, dot_y + 4, fill=dot_color, outline="")
+                    self.create_oval(x - 4, center_y - 4, x + 4, center_y + 4, fill=dot_color, outline="")
 
         for visual_row in range(6):
             string_index = 5 - visual_row
             y_left = self._string_y(string_index, left)
             y_right = self._string_y(string_index, left + board_width)
-            current_string_color = COLORS["focus"] if string_index == self.highlighted_string else string_color
-            self.create_line(left, y_left, left + board_width, y_right, fill=current_string_color, width=2)
+            if string_index == self.highlighted_string:
+                current_string_color = COLORS["focus"]
+            elif string_index <= 3:
+                current_string_color = COLORS["wound_string"]
+            else:
+                current_string_color = COLORS["plain_string"]
+            self.create_line(
+                left, y_left,
+                left + board_width, y_right,
+                fill=current_string_color,
+                width=self._string_width(string_index),
+            )
             label = f"{STRING_NUMBERS[string_index]}弦 {OPEN_STRING_NAMES[string_index]}"
             self.create_text(
                 left - 10,
@@ -1099,9 +1131,18 @@ class FretboardCanvas(tk.Canvas):
         x = (self._x_boundaries[column] + self._x_boundaries[column + 1]) / 2
         return x, self._string_y(position.string, x)
 
+    def _neck_half(self, x: float) -> float:
+        """Local half-height of the tapered neck; narrower near the nut (left)."""
+        left, _top, board_width, board_height = self._geometry
+        body_half = (board_height + 2 * NECK_EDGE_PADDING) * 0.5
+        progress = (x - left) / max(board_width, 1.0)
+        return body_half * (NECK_NUT_WIDTH_RATIO + progress * (1 - NECK_NUT_WIDTH_RATIO))
+
     def _string_gap(self, x: float) -> float:
-        _left, _top, _board_width, board_height = self._geometry
-        return board_height * 0.86 / 5
+        return 2 * self._neck_half(x) * NECK_BODY_STRING_SPAN / 5
+
+    def _string_width(self, string_index: int) -> float:
+        return max(1.0, STRING_DIAMETERS_MM[string_index] * STRING_WIDTH_SCALE)
 
     def _string_y(self, string: int, x: float) -> float:
         left, top, board_width, board_height = self._geometry
@@ -3271,7 +3312,7 @@ class TrainingSessionView:
                 *common,
                 str(self.config["accidental_mode"]),
                 str(self.config["representation"]),
-                int(self.config["tonic"]),
+                self._optional_int(self.config, "tonic") or 0,
             )
         if mode == "note_identification":
             return self.factory.note_identification(
