@@ -920,7 +920,7 @@ class FretboardCanvas(tk.Canvas):
         self.theme = theme
         self.fret_spacing = fret_spacing
         self._vertical_reference_height = requested_height if fixed_vertical_scale else None
-        self.keyboard_position = Position(0, 0)
+        self.keyboard_position: Position | None = None
         self._geometry = (78.0, 44.0, 1.0, 1.0)
         self._x_boundaries: list[float] = [78.0, 79.0]
         self.bind("<Configure>", lambda _event: self.redraw())
@@ -956,13 +956,9 @@ class FretboardCanvas(tk.Canvas):
         self.highlighted_string = highlighted_string
         self.click_handler = click_handler
         self.configure(cursor="hand2" if click_handler else "arrow")
-        if not fret_start <= self.keyboard_position.fret <= fret_end:
-            self.keyboard_position = Position(
-                highlighted_string if highlighted_string is not None else 0,
-                fret_start,
-            )
-        elif highlighted_string is not None:
-            self.keyboard_position = Position(highlighted_string, self.keyboard_position.fret)
+        if click_handler is not None:
+            self.focus_set()
+        self.keyboard_position = None
         self.redraw()
 
     def redraw(self) -> None:
@@ -1062,14 +1058,15 @@ class FretboardCanvas(tk.Canvas):
             x = (self._x_boundaries[index] + self._x_boundaries[index + 1]) / 2
             self.create_text(x, top - 27, text=str(fret), fill=COLORS["muted"], font=(FONT, 9))
             if fret in (3, 5, 7, 9, 12, 15, 17, 19, 21, 24):
+                radius = 8
                 if fret in (12, 24):
                     # Double inlays align with the B string (2弦) and A string (5弦).
                     b_y = self._string_y(4, x)
                     a_y = self._string_y(1, x)
-                    self.create_oval(x - 4, b_y - 4, x + 4, b_y + 4, fill=dot_color, outline="")
-                    self.create_oval(x - 4, a_y - 4, x + 4, a_y + 4, fill=dot_color, outline="")
+                    self.create_oval(x - radius, b_y - radius, x + radius, b_y + radius, fill=dot_color, outline="")
+                    self.create_oval(x - radius, a_y - radius, x + radius, a_y + radius, fill=dot_color, outline="")
                 else:
-                    self.create_oval(x - 4, center_y - 4, x + 4, center_y + 4, fill=dot_color, outline="")
+                    self.create_oval(x - radius, center_y - radius, x + radius, center_y + radius, fill=dot_color, outline="")
 
         for visual_row in range(6):
             string_index = 5 - visual_row
@@ -1110,7 +1107,7 @@ class FretboardCanvas(tk.Canvas):
             self.create_oval(x - radius, y - radius, x + radius, y + radius, fill=fill, outline=COLORS["bg"], width=2)
             self.create_text(x, y, text=marker.label, fill=COLORS["bg"], font=(FONT, 9 if marker.role == "hint" else 10, "bold"))
 
-        if self.click_handler is not None and self.focus_get() == self:
+        if self.click_handler is not None and self.keyboard_position is not None and self.focus_get() == self:
             x, y = self._position_center(self.keyboard_position)
             column = self.keyboard_position.fret - self.fret_start
             x1 = self._x_boundaries[column] + 3
@@ -1160,11 +1157,14 @@ class FretboardCanvas(tk.Canvas):
         string = min(range(6), key=lambda index: abs(self._string_y(index, event.x) - event.y))
         position = Position(string, _fret_from_boundaries(self._x_boundaries, event.x, self.fret_start))
         self.keyboard_position = position
+        self.redraw()
         self.click_handler(position)
 
     def _on_key(self, event: tk.Event) -> str:
         if self.click_handler is None:
             return "break"
+        if self.keyboard_position is None:
+            self.keyboard_position = Position(self.highlighted_string or 0, self.fret_start)
         string, fret = self.keyboard_position.string, self.keyboard_position.fret
         if event.keysym == "Left":
             fret = max(self.fret_start, fret - 1)
