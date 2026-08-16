@@ -88,7 +88,6 @@ COLOR_THEMES = {
         "focus": "#f0c58d",
         "brass": "#d7a85d",
         "paper": "#f1d9b5",
-        "wound_string": "#bfad6f",
         "plain_string": "#d3d8dd",
         "shadow": "#120c0f",
         "groove": "#211519",
@@ -122,7 +121,6 @@ COLOR_THEMES = {
         "focus": "#f4d49a",
         "brass": "#c9974e",
         "paper": "#f7e4bc",
-        "wound_string": "#bfad6f",
         "plain_string": "#ded9cc",
         "shadow": "#100d0a",
         "groove": "#17120e",
@@ -984,19 +982,21 @@ class FretboardCanvas(tk.Canvas):
         self._geometry = (left, top, board_width, board_height)
 
         if self.theme == "electric":
-            board_fill, board_edge, fret_color, dot_color = (
+            board_fill, board_edge, fret_color, dot_color, wound_string = (
                 "#34252a",
                 COLORS["shadow"],
                 COLORS["brass"],
                 COLORS["blue"],
+                "#d3ccb3"
             )
             grain_target = COLORS["panel_active"]
         else:
-            board_fill, board_edge, fret_color, dot_color = (
+            board_fill, board_edge, fret_color, dot_color, wound_string = (
                 COLORS["fretboard_dark"],
                 COLORS["shadow"],
                 COLORS["brass"],
                 COLORS["accent"],
+                "#bfad6f"
             )
             grain_target = COLORS["wood_grain"]
 
@@ -1031,6 +1031,7 @@ class FretboardCanvas(tk.Canvas):
                 outline="",
             )
 
+        highlight_fill = "#3f625d"
         if self.highlighted_string is not None:
             y_left = self._string_y(self.highlighted_string, left)
             y_right = self._string_y(self.highlighted_string, left + board_width)
@@ -1041,7 +1042,7 @@ class FretboardCanvas(tk.Canvas):
                 left + board_width, y_right - right_gap * 0.38,
                 left + board_width, y_right + right_gap * 0.38,
                 left, y_left + left_gap * 0.38,
-                fill="#3f625d",
+                fill=highlight_fill,
                 outline="",
             )
 
@@ -1072,17 +1073,18 @@ class FretboardCanvas(tk.Canvas):
             string_index = 5 - visual_row
             y_left = self._string_y(string_index, left)
             y_right = self._string_y(string_index, left + board_width)
-            if string_index == self.highlighted_string:
-                current_string_color = COLORS["focus"]
-            elif string_index <= 3:
-                current_string_color = COLORS["wound_string"]
+            # if string_index == self.highlighted_string:
+            #     current_string_color = COLORS["focus"]
+            if string_index <= 3:
+                current_string_color = wound_string
             else:
                 current_string_color = COLORS["plain_string"]
-            self.create_line(
-                left, y_left,
-                left + board_width, y_right,
-                fill=current_string_color,
-                width=self._string_width(string_index),
+            half_l = self._string_width(string_index) * self._neck_scale(left) / 2
+            half_r = self._string_width(string_index) * self._neck_scale(left + board_width) / 2
+            string_bg = highlight_fill if string_index == self.highlighted_string else board_fill
+            self._draw_string_band(
+                left, left + board_width, y_left, y_right,
+                half_l, half_r, current_string_color, string_bg,
             )
             label = f"{STRING_NUMBERS[string_index]}弦 {OPEN_STRING_NAMES[string_index]}"
             self.create_text(
@@ -1146,6 +1148,61 @@ class FretboardCanvas(tk.Canvas):
         center = top + board_height / 2
         visual_offset = (5 - string) - 2.5
         return center + visual_offset * self._string_gap(x)
+
+    def _neck_scale(self, x: float) -> float:
+        """Local neck width as a fraction of the body-end width (1.0 at the body end)."""
+        left, _top, board_width, _board_height = self._geometry
+        progress = (x - left) / max(board_width, 1.0)
+        return NECK_NUT_WIDTH_RATIO + progress * (1 - NECK_NUT_WIDTH_RATIO)
+
+    def _draw_string_band(
+        self,
+        x1: float,
+        x2: float,
+        y1: float,
+        y2: float,
+        half_w1: float,
+        half_w2: float,
+        color: str,
+        background: str,
+    ) -> None:
+        """Draw one tapered string as a filled band with feathered edges.
+
+        Tk canvas lines are drawn with GDI on Windows, which anti-aliases
+        nothing, so a thick diagonal ``create_line`` (strings slant because
+        the neck widens toward the body) comes out stair-stepped. Rendering
+        the string as a tapered polygon plus two thin rims per side, each
+        blended toward the board, fakes anti-aliasing at negligible cost.
+        """
+        self.create_polygon(
+            x1, y1 - half_w1,
+            x2, y2 - half_w2,
+            x2, y2 + half_w2,
+            x1, y1 + half_w1,
+            fill=color,
+            outline="",
+        )
+        rim = max(0.3, min(0.7, (half_w1 + half_w2) * 0.2))
+        # Top edge (outward = smaller y): a strong inner rim, a faint outer one.
+        for step, amount in ((2, 0.30), (1, 0.62)):
+            self.create_polygon(
+                x1, y1 - half_w1 - step * rim,
+                x2, y2 - half_w2 - step * rim,
+                x2, y2 - half_w2 - (step - 1) * rim,
+                x1, y1 - half_w1 - (step - 1) * rim,
+                fill=_blend_color(background, color, amount),
+                outline="",
+            )
+        # Bottom edge (outward = larger y): same two rims mirrored.
+        for step, amount in ((0, 0.62), (1, 0.30)):
+            self.create_polygon(
+                x1, y1 + half_w1 + step * rim,
+                x2, y2 + half_w2 + step * rim,
+                x2, y2 + half_w2 + (step + 1) * rim,
+                x1, y1 + half_w1 + (step + 1) * rim,
+                fill=_blend_color(background, color, amount),
+                outline="",
+            )
 
     def _on_click(self, event: tk.Event) -> None:
         if self.click_handler is None:
