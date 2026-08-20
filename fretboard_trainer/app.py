@@ -244,7 +244,8 @@ try:
     HAVE_PIL = True
     # BOX is an exact 2x2 area average when downscaling 2x->1x: no ringing or
     # overshoot on high-contrast edges, unlike LANCZOS/BICUBIC sinc filters.
-    _DOWNSAMPLE = Image.Resampling.BOX if hasattr(Image, "Resampling") else Image.BOX
+    # _DOWNSAMPLE = Image.Resampling.BOX if hasattr(Image, "Resampling") else Image.BOX
+    _DOWNSAMPLE = Image.Resampling.LANCZOS if hasattr(Image, "Resampling") else Image.LANCZOS
 except ImportError:  # pragma: no cover - optional dependency; falls back to aliased Tk drawing
     HAVE_PIL = False
     _DOWNSAMPLE = None
@@ -896,8 +897,8 @@ NECK_EDGE_PADDING = 18        # neck extends this many px above/below the string
 # Physical string diameters (mm) for a standard electric set, index 0=6弦 ... 5=1弦.
 STRING_DIAMETERS_MM = (1.07, 0.81, 0.61, 0.41, 0.28, 0.23)
 STRING_WIDTH_SCALE = 1 / 0.23  # px per mm, so the 1st string renders at ~1px
-BOARD_AA_SCALE = 2            # supersample factor for the PIL-rendered board layer
-THIN_STRING_LIMIT = 1.4       # strings thinner than this (half-width sum) render as clean 1x lines
+BOARD_AA_SCALE = 5            # supersample factor for the PIL-rendered board layer
+THIN_STRING_LIMIT = 0       # strings thinner than this (half-width sum) render as clean 1x lines
 
 
 class _BoardPainter:
