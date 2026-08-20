@@ -1,6 +1,7 @@
 # Fretboard Trainer · 吉他指板训练器
 
 Fretboard Trainer 是一个 Windows 桌面练习程序，用来帮助吉他手更快熟悉指板位置、音名、音程、音阶、和弦内音、琶音路径和常用乐理。程序不需要联网，训练记录默认只保存在本机。
+![alt text](image.png)
 
 ## 快速开始
 

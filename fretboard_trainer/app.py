@@ -1008,6 +1008,7 @@ class FretboardCanvas(tk.Canvas):
         parent: tk.Misc,
         theme: str = "acoustic",
         fret_spacing: str = "realistic",
+        neck_width: str = "realistic",
         fixed_vertical_scale: bool = False,
         **kwargs: object,
     ) -> None:
@@ -1029,6 +1030,7 @@ class FretboardCanvas(tk.Canvas):
         self.click_handler: Callable[[Position], None] | None = None
         self.theme = theme
         self.fret_spacing = fret_spacing
+        self.neck_nut_ratio = 1.0 if neck_width == "equal" else NECK_NUT_WIDTH_RATIO
         self._vertical_reference_height = requested_height if fixed_vertical_scale else None
         self.keyboard_position: Position | None = None
         self._geometry = (78.0, 44.0, 1.0, 1.0)
@@ -1052,6 +1054,10 @@ class FretboardCanvas(tk.Canvas):
 
     def set_fret_spacing(self, fret_spacing: str) -> None:
         self.fret_spacing = fret_spacing if fret_spacing in ("realistic", "equal") else "realistic"
+        self.redraw()
+
+    def set_neck_width(self, neck_width: str) -> None:
+        self.neck_nut_ratio = 1.0 if neck_width == "equal" else NECK_NUT_WIDTH_RATIO
         self.redraw()
 
     def show_question(
@@ -1078,7 +1084,7 @@ class FretboardCanvas(tk.Canvas):
         self._compute_layout()
         width, height = self._canvas_size()
         colors = self._board_colors()
-        if HAVE_PIL:
+        if HAVE_PIL and self.neck_nut_ratio < 1.0:
             self.create_image(0, 0, anchor="nw", image=self._board_image(width, height, colors))
         else:
             self._draw_board_shapes(_BoardPainter(self), colors)
@@ -1124,7 +1130,7 @@ class FretboardCanvas(tk.Canvas):
         per-click redraws stay cheap.
         """
         key = (
-            int(width), int(height), self.fret_start, self.fret_end, self.highlighted_string,
+            int(width), int(height), self.fret_start, self.fret_end, self.highlighted_string, self.fret_spacing,
         ) + colors + (COLORS["paper"], COLORS["plain_string"], COLORS["panel"])
         if key == self._board_key and self._board_photo is not None:
             return self._board_photo
@@ -1309,7 +1315,7 @@ class FretboardCanvas(tk.Canvas):
         left, _top, board_width, board_height = self._geometry
         body_half = (board_height + 2 * NECK_EDGE_PADDING) * 0.5
         progress = (x - left) / max(board_width, 1.0)
-        return body_half * (NECK_NUT_WIDTH_RATIO + progress * (1 - NECK_NUT_WIDTH_RATIO))
+        return body_half * (self.neck_nut_ratio + progress * (1 - self.neck_nut_ratio))
 
     def _string_gap(self, x: float) -> float:
         return 2 * self._neck_half(x) * NECK_BODY_STRING_SPAN / 5
@@ -1327,7 +1333,7 @@ class FretboardCanvas(tk.Canvas):
         """Local neck width as a fraction of the body-end width (1.0 at the body end)."""
         left, _top, board_width, _board_height = self._geometry
         progress = (x - left) / max(board_width, 1.0)
-        return NECK_NUT_WIDTH_RATIO + progress * (1 - NECK_NUT_WIDTH_RATIO)
+        return self.neck_nut_ratio + progress * (1 - self.neck_nut_ratio)
 
     def _on_click(self, event: tk.Event) -> None:
         if self.click_handler is None:
@@ -2372,6 +2378,7 @@ class TrainerApplication:
                 shell,
                 theme=str(self.settings["instrument_style"]),
                 fret_spacing=str(self.settings["fret_spacing"]),
+                neck_width=str(self.settings["neck_width"]),
                 height=370,
             )
             board.pack(fill="both", expand=True, padx=10, pady=(4, 8))
@@ -2425,6 +2432,7 @@ class TrainerApplication:
                 shell,
                 theme=str(self.settings["instrument_style"]),
                 fret_spacing=str(self.settings["fret_spacing"]),
+                neck_width=str(self.settings["neck_width"]),
                 height=370,
             )
             board.pack(fill="both", expand=True, padx=10, pady=(4, 4))
@@ -2563,6 +2571,7 @@ class TrainerApplication:
         color_theme = tk.StringVar(value=str(self.settings["color_theme"]))
         instrument = tk.StringVar(value=str(self.settings["instrument_style"]))
         fret_spacing = tk.StringVar(value=str(self.settings["fret_spacing"]))
+        neck_width = tk.StringVar(value=str(self.settings["neck_width"]))
         audio_enabled = tk.BooleanVar(value=bool(self.settings["audio_enabled"]))
         choice_layout = tk.StringVar(value=str(self.settings["choice_layout"]))
 
@@ -2600,6 +2609,7 @@ class TrainerApplication:
             ("界面主题", theme_group(), "保存后应用到全部页面；不会改变训练判定与数据"),
             ("指板外观", radio_group(instrument, [("木吉他", "acoustic"), ("电吉他", "electric")]), "只改变材质与配色；当前仍为标准调弦"),
             ("品格间距", radio_group(fret_spacing, [("真实比例", "realistic"), ("等间距", "equal")]), "真实比例逐品缩短；等间距更便于快速定位"),
+            ("真实琴颈宽度", radio_group(neck_width, [("开启", "realistic"), ("关闭", "equal")]), "开启时琴头端渐窄并启用抗锯齿；关闭后等宽，无斜线锯齿"),
             ("点击音高", radio_group(audio_enabled, [("开启", True), ("关闭", False)]), "位置题点击时发声；认音程可反复播放"),
             ("答案按钮", radio_group(choice_layout, [("紧凑网格", "compact"), ("等宽排列", "even")]), "紧凑布局更集中，等宽布局更便于扫视"),
         ]
@@ -2618,11 +2628,12 @@ class TrainerApplication:
         preview_shell = tk.Frame(preview_card, bg=COLORS["panel"], height=270)
         preview_shell.pack(fill="x")
         preview_shell.pack_propagate(False)
-        preview = FretboardCanvas(preview_shell, theme=instrument.get(), fret_spacing=fret_spacing.get(), height=270)
+        preview = FretboardCanvas(preview_shell, theme=instrument.get(), fret_spacing=fret_spacing.get(), neck_width=neck_width.get(), height=270)
         preview.pack(fill="both", expand=True)
         preview.show_question(0, 12, (Marker(Position(1, 3), "C"), Marker(Position(4, 3), "D", "secondary")), 3, None)
         instrument.trace_add("write", lambda *_args: preview.set_theme(instrument.get()))
         fret_spacing.trace_add("write", lambda *_args: preview.set_fret_spacing(fret_spacing.get()))
+        neck_width.trace_add("write", lambda *_args: preview.set_neck_width(neck_width.get()))
 
         actions = tk.Frame(body, bg=COLORS["bg"])
         actions.pack(fill="x", pady=(12, 0))
@@ -2634,6 +2645,7 @@ class TrainerApplication:
                     "color_theme": color_theme.get(),
                     "instrument_style": instrument.get(),
                     "fret_spacing": fret_spacing.get(),
+                    "neck_width": neck_width.get(),
                     "audio_enabled": audio_enabled.get(),
                     "choice_layout": choice_layout.get(),
                 },
@@ -3471,6 +3483,7 @@ class TrainingSessionView:
             main,
             theme=str(self.app.settings["instrument_style"]),
             fret_spacing=str(self.app.settings["fret_spacing"]),
+            neck_width=str(self.app.settings["neck_width"]),
             fixed_vertical_scale=True,
             height=330,
         )
