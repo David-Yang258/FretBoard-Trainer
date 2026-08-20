@@ -239,6 +239,16 @@ try:
 except ImportError:  # pragma: no cover - only relevant outside Windows
     winsound = None
 
+try:
+    from PIL import Image, ImageDraw, ImageTk
+    HAVE_PIL = True
+    # BOX is an exact 2x2 area average when downscaling 2x->1x: no ringing or
+    # overshoot on high-contrast edges, unlike LANCZOS/BICUBIC sinc filters.
+    _DOWNSAMPLE = Image.Resampling.BOX if hasattr(Image, "Resampling") else Image.BOX
+except ImportError:  # pragma: no cover - optional dependency; falls back to aliased Tk drawing
+    HAVE_PIL = False
+    _DOWNSAMPLE = None
+
 
 def _configure_native_fonts(root: tk.Misc) -> None:
     """Use skill-recommended fonts when present, with Windows-safe fallbacks."""
@@ -886,6 +896,108 @@ NECK_EDGE_PADDING = 18        # neck extends this many px above/below the string
 # Physical string diameters (mm) for a standard electric set, index 0=6弦 ... 5=1弦.
 STRING_DIAMETERS_MM = (1.07, 0.81, 0.61, 0.41, 0.28, 0.23)
 STRING_WIDTH_SCALE = 1 / 0.23  # px per mm, so the 1st string renders at ~1px
+BOARD_AA_SCALE = 2            # supersample factor for the PIL-rendered board layer
+THIN_STRING_LIMIT = 1.4       # strings thinner than this (half-width sum) render as clean 1x lines
+
+
+class _BoardPainter:
+    """Draws the fretboard's board layer onto one of two backends.
+
+    Tk mode paints straight onto the canvas: zero-dependency, but GDI gives
+    every diagonal (the slanted strings, the tapered neck) jagged edges.
+    PIL mode paints into a Pillow image supersampled at BOARD_AA_SCALE, which
+    the caller LANCZOS-downscales, so the same shapes come out anti-aliased.
+    Coordinates are always 1x canvas pixels; the PIL painter scales internally.
+    Text/markers are never drawn here — they stay crisp Tk items.
+    """
+
+    def __init__(
+        self,
+        canvas: tk.Canvas,
+        draw: ImageDraw.ImageDraw | None = None,
+        scale: float = 1.0,
+    ) -> None:
+        self._canvas = canvas
+        self._draw = draw
+        self.scale = scale
+
+    def polygon(
+        self,
+        points: list[tuple[float, float]],
+        fill: str,
+        outline: str = "",
+        outline_width: int = 1,
+    ) -> None:
+        if self._draw is None:
+            self._canvas.create_polygon(
+                *[coord for point in points for coord in point],
+                fill=fill,
+                outline=outline,
+                width=outline_width,
+            )
+            return
+        scaled = [(x * self.scale, y * self.scale) for x, y in points]
+        self._draw.polygon(scaled, fill=fill)
+        if outline:
+            self._draw.line(scaled + [scaled[0]], fill=outline, width=max(1, int(outline_width * self.scale)))
+
+    def line(self, x1: float, y1: float, x2: float, y2: float, fill: str, width: int) -> None:
+        if self._draw is None:
+            self._canvas.create_line(x1, y1, x2, y2, fill=fill, width=width)
+            return
+        s = self.scale
+        self._draw.line([(x1 * s, y1 * s), (x2 * s, y2 * s)], fill=fill, width=max(1, int(width * s)))
+
+    def oval(self, cx: float, cy: float, radius: float, fill: str) -> None:
+        if self._draw is None:
+            self._canvas.create_oval(cx - radius, cy - radius, cx + radius, cy + radius, fill=fill, outline="")
+            return
+        s = self.scale
+        r = radius * s
+        self._draw.ellipse([cx * s - r, cy * s - r, cx * s + r, cy * s + r], fill=fill)
+
+    def string_band(
+        self,
+        x1: float,
+        y1: float,
+        x2: float,
+        y2: float,
+        half_w1: float,
+        half_w2: float,
+        color: str,
+        background: str,
+    ) -> None:
+        """One tapered string. Under PIL a single polygon is enough — the final
+        downscale anti-aliases it. Under Tk the long edges are feathered with
+        color-blended rims as a cheap substitute. Thin strings never reach
+        here; they are drawn as clean 1x lines in ``_draw_thin_strings``."""
+        self.polygon(
+            [(x1, y1 - half_w1), (x2, y2 - half_w2), (x2, y2 + half_w2), (x1, y1 + half_w1)],
+            fill=color,
+        )
+        if self._draw is not None:
+            return
+        rim = max(0.3, min(0.7, (half_w1 + half_w2) * 0.2))
+        for step, amount in ((2, 0.30), (1, 0.62)):
+            self.polygon(
+                [
+                    (x1, y1 - half_w1 - step * rim),
+                    (x2, y2 - half_w2 - step * rim),
+                    (x2, y2 - half_w2 - (step - 1) * rim),
+                    (x1, y1 - half_w1 - (step - 1) * rim),
+                ],
+                fill=_blend_color(background, color, amount),
+            )
+        for step, amount in ((0, 0.62), (1, 0.30)):
+            self.polygon(
+                [
+                    (x1, y1 + half_w1 + step * rim),
+                    (x2, y2 + half_w2 + step * rim),
+                    (x2, y2 + half_w2 + (step + 1) * rim),
+                    (x1, y1 + half_w1 + (step + 1) * rim),
+                ],
+                fill=_blend_color(background, color, amount),
+            )
 
 
 class FretboardCanvas(tk.Canvas):
@@ -921,6 +1033,8 @@ class FretboardCanvas(tk.Canvas):
         self.keyboard_position: Position | None = None
         self._geometry = (78.0, 44.0, 1.0, 1.0)
         self._x_boundaries: list[float] = [78.0, 79.0]
+        self._board_photo: tk.PhotoImage | None = None
+        self._board_key: tuple[object, ...] | None = None
         self.bind("<Configure>", lambda _event: self.redraw())
         self.bind("<Button-1>", self._on_click)
         self.bind("<FocusIn>", lambda _event: self.redraw())
@@ -961,14 +1075,29 @@ class FretboardCanvas(tk.Canvas):
 
     def redraw(self) -> None:
         self.delete("all")
-        width = _visible_canvas_extent(self.winfo_width(), 500)
-        height = _visible_canvas_extent(self.winfo_height(), 240)
+        self._compute_layout()
+        width, height = self._canvas_size()
+        colors = self._board_colors()
+        if HAVE_PIL:
+            self.create_image(0, 0, anchor="nw", image=self._board_image(width, height, colors))
+        else:
+            self._draw_board_shapes(_BoardPainter(self), colors)
+            self._draw_thin_strings(_BoardPainter(self))
+        self._draw_overlays()
+
+    def _canvas_size(self) -> tuple[int, int]:
+        return (
+            _visible_canvas_extent(self.winfo_width(), 500),
+            _visible_canvas_extent(self.winfo_height(), 240),
+        )
+
+    def _compute_layout(self) -> None:
+        width, height = self._canvas_size()
         left, right = 78.0, 26.0
         top, board_height = _fretboard_vertical_geometry(height, self._vertical_reference_height)
         board_width = width - left - right
-        frets = list(range(self.fret_start, self.fret_end + 1))
         weights = []
-        for fret in frets:
+        for fret in range(self.fret_start, self.fret_end + 1):
             if self.fret_spacing == "equal":
                 weights.append(1.0)
             elif fret == 0:
@@ -981,36 +1110,55 @@ class FretboardCanvas(tk.Canvas):
             self._x_boundaries.append(self._x_boundaries[-1] + board_width * weight / total_weight)
         self._geometry = (left, top, board_width, board_height)
 
+    def _board_colors(self) -> tuple[str, ...]:
         if self.theme == "electric":
-            board_fill, board_edge, fret_color, dot_color, wound_string = (
-                "#34252a",
-                COLORS["shadow"],
-                COLORS["brass"],
-                COLORS["blue"],
-                "#d3ccb3"
-            )
-            grain_target = COLORS["panel_active"]
-        else:
-            board_fill, board_edge, fret_color, dot_color, wound_string = (
-                COLORS["fretboard_dark"],
-                COLORS["shadow"],
-                COLORS["brass"],
-                COLORS["accent"],
-                "#bfad6f"
-            )
-            grain_target = COLORS["wood_grain"]
+            return ("#34252a", COLORS["shadow"], COLORS["brass"], COLORS["blue"], "#d3ccb3", COLORS["panel_active"])
+        return (COLORS["fretboard_dark"], COLORS["shadow"], COLORS["brass"], COLORS["accent"], "#bfad6f", COLORS["wood_grain"])
 
+    def _board_image(self, width: int, height: int, colors: tuple[str, ...]) -> tk.PhotoImage:
+        """Render (or reuse) the anti-aliased board layer as a cached photo.
+
+        The key covers geometry plus every resolved color that reaches the
+        image, so a palette change or resize can never leave a stale board on
+        screen. Within one question only the 1x overlay items change, so
+        per-click redraws stay cheap.
+        """
+        key = (
+            int(width), int(height), self.fret_start, self.fret_end, self.highlighted_string,
+        ) + colors + (COLORS["paper"], COLORS["plain_string"], COLORS["panel"])
+        if key == self._board_key and self._board_photo is not None:
+            return self._board_photo
+        scale = BOARD_AA_SCALE
+        image = Image.new("RGB", (int(width * scale), int(height * scale)), COLORS["panel"])
+        painter = _BoardPainter(self, draw=ImageDraw.Draw(image), scale=scale)
+        self._draw_board_shapes(painter, colors)
+        image = image.resize((int(width), int(height)), _DOWNSAMPLE)
+        # Thin strings are drawn here at 1x, after the downscale: a sub-2px
+        # polygon in the supersampled image wobbles in thickness (see
+        # _draw_thin_strings), so they get a clean uniform-width line instead.
+        self._draw_thin_strings(_BoardPainter(self, draw=ImageDraw.Draw(image), scale=1.0))
+        self._board_photo = ImageTk.PhotoImage(image)
+        self._board_key = key
+        return self._board_photo
+
+    def _draw_board_shapes(self, painter: _BoardPainter, colors: tuple[str, ...]) -> None:
+        board_fill, board_edge, fret_color, dot_color, wound_string, grain_target = colors
+        left, top, board_width, board_height = self._geometry
         center_y = top + board_height / 2
         neck_left_half = self._neck_half(left)
         neck_right_half = self._neck_half(left + board_width)
-        self.create_polygon(
-            left, center_y - neck_left_half,
-            left + board_width, center_y - neck_right_half,
-            left + board_width, center_y + neck_right_half,
-            left, center_y + neck_left_half,
+        highlight_fill = "#3f625d"
+
+        painter.polygon(
+            [
+                (left, center_y - neck_left_half),
+                (left + board_width, center_y - neck_right_half),
+                (left + board_width, center_y + neck_right_half),
+                (left, center_y + neck_left_half),
+            ],
             fill=board_fill,
             outline=board_edge,
-            width=3,
+            outline_width=3,
         )
         band_count = 9
         inset = 3
@@ -1018,32 +1166,29 @@ class FretboardCanvas(tk.Canvas):
             start_fraction = band / band_count
             end_fraction = (band + 1) / band_count
             amount = 0.10 + (band % 3) * 0.035
-            self.create_polygon(
-                left + inset,
-                center_y - neck_left_half + 2 * neck_left_half * start_fraction,
-                left + board_width - inset,
-                center_y - neck_right_half + 2 * neck_right_half * start_fraction,
-                left + board_width - inset,
-                center_y - neck_right_half + 2 * neck_right_half * end_fraction,
-                left + inset,
-                center_y - neck_left_half + 2 * neck_left_half * end_fraction,
+            painter.polygon(
+                [
+                    (left + inset, center_y - neck_left_half + 2 * neck_left_half * start_fraction),
+                    (left + board_width - inset, center_y - neck_right_half + 2 * neck_right_half * start_fraction),
+                    (left + board_width - inset, center_y - neck_right_half + 2 * neck_right_half * end_fraction),
+                    (left + inset, center_y - neck_left_half + 2 * neck_left_half * end_fraction),
+                ],
                 fill=_blend_color(board_fill, grain_target, amount),
-                outline="",
             )
 
-        highlight_fill = "#3f625d"
         if self.highlighted_string is not None:
             y_left = self._string_y(self.highlighted_string, left)
             y_right = self._string_y(self.highlighted_string, left + board_width)
             left_gap = self._string_gap(left)
             right_gap = self._string_gap(left + board_width)
-            self.create_polygon(
-                left, y_left - left_gap * 0.38,
-                left + board_width, y_right - right_gap * 0.38,
-                left + board_width, y_right + right_gap * 0.38,
-                left, y_left + left_gap * 0.38,
+            painter.polygon(
+                [
+                    (left, y_left - left_gap * 0.38),
+                    (left + board_width, y_right - right_gap * 0.38),
+                    (left + board_width, y_right + right_gap * 0.38),
+                    (left, y_left + left_gap * 0.38),
+                ],
                 fill=highlight_fill,
-                outline="",
             )
 
         for column, x in enumerate(self._x_boundaries):
@@ -1053,39 +1198,68 @@ class FretboardCanvas(tk.Canvas):
                 line_width = 6
                 color = COLORS["paper"]
             half = self._neck_half(x)
-            self.create_line(x, center_y - half, x, center_y + half, fill=color, width=line_width)
+            painter.line(x, center_y - half, x, center_y + half, fill=color, width=line_width)
 
-        for index, fret in enumerate(frets):
+        for index, fret in enumerate(range(self.fret_start, self.fret_end + 1)):
             x = (self._x_boundaries[index] + self._x_boundaries[index + 1]) / 2
-            self.create_text(x, top - 27, text=str(fret), fill=COLORS["muted"], font=(FONT, 9))
             if fret in (3, 5, 7, 9, 12, 15, 17, 19, 21, 24):
                 radius = 8
                 if fret in (12, 24):
                     # Double inlays align with the B string (2弦) and A string (5弦).
-                    b_y = self._string_y(4, x)
-                    a_y = self._string_y(1, x)
-                    self.create_oval(x - radius, b_y - radius, x + radius, b_y + radius, fill=dot_color, outline="")
-                    self.create_oval(x - radius, a_y - radius, x + radius, a_y + radius, fill=dot_color, outline="")
+                    painter.oval(x, self._string_y(4, x), radius, dot_color)
+                    painter.oval(x, self._string_y(1, x), radius, dot_color)
                 else:
-                    self.create_oval(x - radius, center_y - radius, x + radius, center_y + radius, fill=dot_color, outline="")
+                    painter.oval(x, center_y, radius, dot_color)
 
         for visual_row in range(6):
             string_index = 5 - visual_row
             y_left = self._string_y(string_index, left)
             y_right = self._string_y(string_index, left + board_width)
-            # if string_index == self.highlighted_string:
-            #     current_string_color = COLORS["focus"]
-            if string_index <= 3:
-                current_string_color = wound_string
-            else:
-                current_string_color = COLORS["plain_string"]
             half_l = self._string_width(string_index) * self._neck_scale(left) / 2
             half_r = self._string_width(string_index) * self._neck_scale(left + board_width) / 2
+            if half_l + half_r <= THIN_STRING_LIMIT:
+                continue  # drawn as a clean 1x line in _draw_thin_strings
+            current_string_color = wound_string if string_index <= 3 else COLORS["plain_string"]
             string_bg = highlight_fill if string_index == self.highlighted_string else board_fill
-            self._draw_string_band(
-                left, left + board_width, y_left, y_right,
+            painter.string_band(
+                left, y_left, left + board_width, y_right,
                 half_l, half_r, current_string_color, string_bg,
             )
+
+    def _draw_thin_strings(self, painter: _BoardPainter) -> None:
+        """Draw the near-1px strings as uniform-width lines at the final 1x
+        resolution. A sub-2px polygon in the supersampled image fills an
+        uneven number of scanline rows per column, which survives the downscale
+        as visible thickness wobble; a 1px line is exactly one pixel everywhere.
+        Only plain strings are thin enough to reach here, so the wound color is
+        never needed."""
+        left, _, board_width, _ = self._geometry
+        for visual_row in range(6):
+            string_index = 5 - visual_row
+            half_l = self._string_width(string_index) * self._neck_scale(left) / 2
+            half_r = self._string_width(string_index) * self._neck_scale(left + board_width) / 2
+            if half_l + half_r > THIN_STRING_LIMIT:
+                continue
+            painter.line(
+                left, self._string_y(string_index, left),
+                left + board_width, self._string_y(string_index, left + board_width),
+                fill=COLORS["plain_string"],
+                width=max(1, int(round(half_l + half_r))),
+            )
+
+    def _draw_overlays(self) -> None:
+        """Crisp 1x items on top of the board layer: numbers, labels, markers,
+        keyboard focus. These change every click/answer, so they are never
+        rasterized into the cached board image."""
+        left, top, *_ = self._geometry
+
+        for index, fret in enumerate(range(self.fret_start, self.fret_end + 1)):
+            x = (self._x_boundaries[index] + self._x_boundaries[index + 1]) / 2
+            self.create_text(x, top - 27, text=str(fret), fill=COLORS["muted"], font=(FONT, 9))
+
+        for visual_row in range(6):
+            string_index = 5 - visual_row
+            y_left = self._string_y(string_index, left)
             label = f"{STRING_NUMBERS[string_index]}弦 {OPEN_STRING_NAMES[string_index]}"
             self.create_text(
                 left - 10,
@@ -1154,55 +1328,6 @@ class FretboardCanvas(tk.Canvas):
         left, _top, board_width, _board_height = self._geometry
         progress = (x - left) / max(board_width, 1.0)
         return NECK_NUT_WIDTH_RATIO + progress * (1 - NECK_NUT_WIDTH_RATIO)
-
-    def _draw_string_band(
-        self,
-        x1: float,
-        x2: float,
-        y1: float,
-        y2: float,
-        half_w1: float,
-        half_w2: float,
-        color: str,
-        background: str,
-    ) -> None:
-        """Draw one tapered string as a filled band with feathered edges.
-
-        Tk canvas lines are drawn with GDI on Windows, which anti-aliases
-        nothing, so a thick diagonal ``create_line`` (strings slant because
-        the neck widens toward the body) comes out stair-stepped. Rendering
-        the string as a tapered polygon plus two thin rims per side, each
-        blended toward the board, fakes anti-aliasing at negligible cost.
-        """
-        self.create_polygon(
-            x1, y1 - half_w1,
-            x2, y2 - half_w2,
-            x2, y2 + half_w2,
-            x1, y1 + half_w1,
-            fill=color,
-            outline="",
-        )
-        rim = max(0.3, min(0.7, (half_w1 + half_w2) * 0.2))
-        # Top edge (outward = smaller y): a strong inner rim, a faint outer one.
-        for step, amount in ((2, 0.30), (1, 0.62)):
-            self.create_polygon(
-                x1, y1 - half_w1 - step * rim,
-                x2, y2 - half_w2 - step * rim,
-                x2, y2 - half_w2 - (step - 1) * rim,
-                x1, y1 - half_w1 - (step - 1) * rim,
-                fill=_blend_color(background, color, amount),
-                outline="",
-            )
-        # Bottom edge (outward = larger y): same two rims mirrored.
-        for step, amount in ((0, 0.62), (1, 0.30)):
-            self.create_polygon(
-                x1, y1 + half_w1 + step * rim,
-                x2, y2 + half_w2 + step * rim,
-                x2, y2 + half_w2 + (step + 1) * rim,
-                x1, y1 + half_w1 + (step + 1) * rim,
-                fill=_blend_color(background, color, amount),
-                outline="",
-            )
 
     def _on_click(self, event: tk.Event) -> None:
         if self.click_handler is None:
