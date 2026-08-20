@@ -14,6 +14,7 @@ DEFAULT_SETTINGS: dict[str, Any] = {
     "color_theme": "vintage_sunset",
     "instrument_style": "acoustic",
     "fret_spacing": "realistic",
+    "neck_width": "realistic",
     "audio_enabled": True,
     "choice_layout": "compact",
 }
